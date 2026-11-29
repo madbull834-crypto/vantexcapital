@@ -48,12 +48,13 @@ To upgrade the implementation while preserving proxy state, set `VANTEX_PROXY_AD
 ### Current BSC Mainnet contracts
 
 - Vantex UUPS proxy: `0x7deA6E17842011A71948B415f66d07bB5317331F`
-- Implementation: `0x9D648EF1c739db29a2a5186acE062Ad877dA0918`
+- Implementation: `0x9D01e2507d3C811d9d0A4bb52D6cC20837540E90`
 - Payment token (USDT): `0x55d398326f99059fF775485246999027B3197955`
 - Treasury: `0x9eea22e760d5d01e3badf8dc764eff8175982570`
 - Owner: `0x8c660f7A2005b901E4b5fbfD487954FB368e1a7a`
 - Deployment block: `136358790`
 - Deployment transaction: `0xf26ecbf4dc6fd9c800079c6a07670789ae335f9dbf11ab69fce418285815dcd8`
+- Migration transaction: `0xc4a18ac5cdc7f277fabfb406f116a17c85f71eb09902e2c56dadf6e70a1779be`
 
 Mainnet deployment is intentionally fail-closed: it will not create a mock token, it reads the real payment token's decimals on-chain, validates the UUPS implementation, requires an explicit owner address, and requires a one-time confirmation phrase.
 

@@ -61,6 +61,39 @@ describe("VantexCapital", function () {
     expect(await vantex.treasury()).to.equal(ethers.getAddress(TREASURY));
   });
 
+  it("imports the six legacy ROI entries once without collecting USDT", async function () {
+    const { owner, token, vantex } = await fixture();
+    const signers = await ethers.getSigners();
+    const accounts = signers.slice(4, 10).map(signer => signer.address);
+    const amounts = [101, 10, 250, 250, 200, 50];
+    const plans = [1, 0, 1, 1, 1, 0];
+    const entries = [
+      [accounts[0], owner.address, owner.address, 0, usdt(amounts[0]), plans[0]],
+      [accounts[1], accounts[0], accounts[0], 0, usdt(amounts[1]), plans[1]],
+      [accounts[2], accounts[1], accounts[1], 0, usdt(amounts[2]), plans[2]],
+      [accounts[3], accounts[2], accounts[2], 0, usdt(amounts[3]), plans[3]],
+      [accounts[4], accounts[2], accounts[2], 1, usdt(amounts[4]), plans[4]],
+      [accounts[5], accounts[2], accounts[3], 0, usdt(amounts[5]), plans[5]]
+    ];
+    const treasuryBefore = await token.balanceOf(TREASURY);
+    await expect(vantex.migrateRoiEntries(entries)).to.emit(vantex, "RoiPositionMigrated");
+
+    expect(await vantex.migrationCompleted()).to.equal(true);
+    expect(await token.balanceOf(TREASURY)).to.equal(treasuryBefore);
+    expect(await vantex.totalDeposited()).to.equal(usdt(861));
+    for (let i = 0; i < accounts.length; i += 1) {
+      const member = await vantex.members(accounts[i]);
+      const [position] = await vantex.positionsOf(accounts[i]);
+      expect(member.registered).to.equal(true);
+      expect(member.personalBusiness).to.equal(usdt(amounts[i]));
+      expect(position.principal).to.equal(usdt(amounts[i]));
+      expect(position.plan).to.equal(plans[i]);
+    }
+    expect(await vantex.sponsorOf(accounts[5])).to.equal(accounts[2]);
+    expect((await vantex.members(accounts[5])).referrer).to.equal(accounts[3]);
+    await expect(vantex.migrateRoiEntries(entries)).to.be.revertedWithCustomError(vantex, "MigrationAlreadyCompleted");
+  });
+
   it("allows only the owner to upgrade while preserving registrations and positions", async function () {
     const { owner, alice, vantex } = await fixture();
     await vantex.connect(alice).register(owner.address, 0, 0);

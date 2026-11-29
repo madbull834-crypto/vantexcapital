@@ -57,6 +57,16 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         bytes32 s;
     }
 
+    /// @notice One legacy ROI entry recorded by the owner without collecting payment tokens.
+    struct RoiMigrationEntry {
+        address account;
+        address sponsor;
+        address referrer;
+        Leg leg;
+        uint256 amount;
+        Plan plan;
+    }
+
     /// @notice One ROI-on-ROI payment: when it was paid, from which level and how much.
     struct ReferralPayment {
         uint128 amount;
@@ -144,6 +154,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     ///         tokens separately supplied to this contract through fundRewards.
     /// @dev Appended for UUPS storage compatibility.
     address public treasury;
+    bool public migrationCompleted;
 
     error Paused();
     error InvalidAmount();
@@ -159,6 +170,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     error OutsideEarningDay();
     error AlreadyProcessed();
     error InvalidSponsor();
+    error MigrationAlreadyCompleted();
 
     event Registered(address indexed member, address indexed referrer, Leg leg, Split split);
     event Invested(address indexed member, uint256 indexed positionId, uint256 amount, Plan plan, uint16 dailyRateBps, uint40 endsAt);
@@ -172,6 +184,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     event Sponsored(address indexed member, address indexed sponsor);
     event RewardModeSet(address indexed member, RewardMode mode);
     event TreasurySet(address indexed treasury);
+    event RoiPositionMigrated(address indexed member, uint256 indexed positionId, uint256 amount, Plan plan);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -198,6 +211,23 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     /// @notice Changes where future investment principal is sent. Existing positions are unchanged.
     function setTreasury(address treasury_) external onlyOwner {
         _setTreasury(treasury_);
+    }
+
+    /// @notice One-time import of legacy members and fully earning ROI positions. No payment token
+    ///         is collected and no amount is sent to the treasury, so rewards must be funded separately.
+    /// @dev Entries must be ordered with each referrer before its children.
+    function migrateRoiEntries(RoiMigrationEntry[] calldata entries) external onlyOwner nonReentrant whenNotPaused {
+        if (migrationCompleted) revert MigrationAlreadyCompleted();
+        if (entries.length == 0) revert InvalidAmount();
+        migrationCompleted = true;
+        for (uint256 i; i < entries.length; ++i) {
+            RoiMigrationEntry calldata entry = entries[i];
+            if (entry.plan >= Plan.Starter) revert InvalidAmount();
+            _register(entry.account, entry.sponsor, entry.referrer, entry.leg, Split.A60B40, RewardMode.ROI);
+            (uint16 rate, uint32 earningDuration) = planTerms(entry.amount, entry.plan);
+            _createPosition(entry.account, entry.amount, entry.plan, rate, earningDuration);
+            emit RoiPositionMigrated(entry.account, _positions[entry.account].length - 1, entry.amount, entry.plan);
+        }
     }
 
     modifier whenNotPaused() {
@@ -592,6 +622,10 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
             ? compoundTerms(amount, plan)
             : planTerms(amount, plan);
         paymentToken.safeTransferFrom(account, treasury, amount);
+        _createPosition(account, amount, plan, rate, earningDuration);
+    }
+
+    function _createPosition(address account, uint256 amount, Plan plan, uint16 rate, uint32 earningDuration) private {
         uint40 started = uint40(block.timestamp);
         uint40 ends = uint40(_addBusinessSeconds(started, earningDuration));
         _positions[account].push(Position(uint128(amount), 0, started, ends, rate, plan));
