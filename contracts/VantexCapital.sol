@@ -28,6 +28,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     uint32 private constant DAY = 1 days;
     uint32 private constant SALARY_CYCLE = 15 days;
     uint8 private constant MAX_REFERRAL_LEVEL = 15;
+    uint8 public constant SALARY_RANKS = 8;
     /// @notice Smallest ROI claim to the wallet, in whole USDT. Compounding is not affected.
     uint256 public constant MIN_CLAIM_USD = 5;
 
@@ -139,6 +140,11 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     /// @dev Appended after the legacy auto-compound fields to preserve upgradeable storage layout.
     mapping(address => mapping(uint256 => uint256)) public originalPrincipal;
 
+    /// @notice Destination for all new investment principal. Reward claims are paid only from
+    ///         tokens separately supplied to this contract through fundRewards.
+    /// @dev Appended for UUPS storage compatibility.
+    address public treasury;
+
     error Paused();
     error InvalidAmount();
     error InvalidReferrer();
@@ -165,13 +171,14 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     event PauseSet(bool paused);
     event Sponsored(address indexed member, address indexed sponsor);
     event RewardModeSet(address indexed member, RewardMode mode);
+    event TreasurySet(address indexed treasury);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
         _disableInitializers();
     }
 
-    function initialize(IERC20 token_, uint8 tokenDecimals_, address owner_) public initializer {
+    function initialize(IERC20 token_, uint8 tokenDecimals_, address owner_, address treasury_) public initializer {
         if (address(token_) == address(0) || owner_ == address(0) || tokenDecimals_ > 18) revert InvalidAmount();
         __Ownable_init(owner_);
         __ReentrancyGuard_init();
@@ -185,6 +192,12 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         salaryBusinessUsd = [uint32(1000), 2000, 5000, 10000, 20000];
         salaryAmountUsd = [uint16(25), 50, 125, 250, 500];
         members[owner_].registered = true;
+        _setTreasury(treasury_);
+    }
+
+    /// @notice Changes where future investment principal is sent. Existing positions are unchanged.
+    function setTreasury(address treasury_) external onlyOwner {
+        _setTreasury(treasury_);
     }
 
     modifier whenNotPaused() {
@@ -382,7 +395,8 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         uint256 available = cyclesElapsed > 6 ? 6 : cyclesElapsed;
         if (available <= member.salaryClaims) revert NothingToClaim();
         uint8 cycles = uint8(available - member.salaryClaims);
-        amount = uint256(salaryAmountUsd[member.salaryRank - 1]) * unit * cycles;
+        (, uint256 salaryAmount) = salaryTier(member.salaryRank);
+        amount = salaryAmount * unit * cycles;
         member.salaryClaims += cycles;
         _requireBalance(amount);
         paymentToken.safeTransfer(msg.sender, amount);
@@ -519,7 +533,30 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     function currentSalaryRank(address account) public view returns (uint8 rank) {
         uint256 business = _balancedBusiness(members[account]);
-        for (uint8 i; i < 5; ++i) if (business >= uint256(salaryBusinessUsd[i]) * unit) rank = i + 1;
+        for (uint8 i = 1; i <= SALARY_RANKS; ++i) {
+            (uint256 requiredBusiness,) = salaryTier(i);
+            if (business >= requiredBusiness * unit) rank = i;
+        }
+    }
+
+    /// @notice Business requirement and per-cycle payment for ranks 1-8, in whole USDT.
+    /// @dev Ranks 6-8 are returned as constants so the original five-element storage arrays stay
+    ///      unchanged. Resizing them would corrupt the storage layout of an existing UUPS proxy.
+    function salaryTier(uint8 rank) public view returns (uint256 businessUsd, uint256 amountUsd) {
+        if (rank == 0 || rank > SALARY_RANKS) revert InvalidAmount();
+        if (rank <= 5) {
+            businessUsd = salaryBusinessUsd[rank - 1];
+            amountUsd = salaryAmountUsd[rank - 1];
+        } else if (rank == 6) {
+            businessUsd = 50_000;
+            amountUsd = 1_250;
+        } else if (rank == 7) {
+            businessUsd = 100_000;
+            amountUsd = 2_500;
+        } else {
+            businessUsd = 250_000;
+            amountUsd = 6_250;
+        }
     }
 
     function _register(address account, address sponsor, address referrer, Leg leg, Split, RewardMode mode) private {
@@ -554,7 +591,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         (uint16 rate, uint32 earningDuration) = compound
             ? compoundTerms(amount, plan)
             : planTerms(amount, plan);
-        paymentToken.safeTransferFrom(account, address(this), amount);
+        paymentToken.safeTransferFrom(account, treasury, amount);
         uint40 started = uint40(block.timestamp);
         uint40 ends = uint40(_addBusinessSeconds(started, earningDuration));
         _positions[account].push(Position(uint128(amount), 0, started, ends, rate, plan));
@@ -692,7 +729,13 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         if (paymentToken.balanceOf(address(this)) < amount) revert Insolvent();
     }
 
+    function _setTreasury(address treasury_) private {
+        if (treasury_ == address(0)) revert InvalidAmount();
+        treasury = treasury_;
+        emit TreasurySet(treasury_);
+    }
+
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    uint256[36] private __gap;
+    uint256[35] private __gap;
 }

@@ -1,16 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, CircleAlert, CircleCheck, ClipboardPaste, Coins, Copy, Download, ExternalLink, Fuel, Gift, Link2, Loader2, MessageCircle, QrCode, RefreshCw, Smartphone, UserPlus, Users, Wallet, X } from "lucide-react";
 import { ethers } from "ethers";
-import { isMobile, mobileWalletLinks } from "./wallet";
+import { EXPLORER_URL, NETWORK_NAME, isMobile, mobileWalletLinks } from "./wallet";
 import AvatarBase from "./Avatar";
 import ReferralQr from "./ReferralQr";
 const Avatar = (props) => <AvatarBase className="reg-avatar" {...props}/>;
 import "./registration.css";
 
 const short = (address) => address ? `${address.slice(0, 6)}…${address.slice(-4)}` : "";
-const FAUCET_URL = "https://www.bnbchain.org/en/testnet-faucet";
-const EXPLORER_TX = "https://testnet.bscscan.com/tx/";
-const EXPLORER_ADDRESS = "https://testnet.bscscan.com/address/";
+const EXPLORER_TX = `${EXPLORER_URL}/tx/`;
+const EXPLORER_ADDRESS = `${EXPLORER_URL}/address/`;
 const formatBnb = (wei) => {
   if (wei === null || wei === undefined) return "";
   const value = Number(ethers.formatEther(wei));
@@ -21,10 +20,10 @@ const formatBnb = (wei) => {
 // One continuous journey, so the visitor always knows what is happening and what is next.
 const journey = [
   { key: "approve", label: "Connect wallet", hint: "Approve the connection in your wallet." },
-  { key: "network", label: "Switch to BSC Testnet", hint: "Approve the network switch in your wallet." },
+  { key: "network", label: `Switch to ${NETWORK_NAME}`, hint: "Approve the network switch in your wallet." },
   { key: "placing", label: "Reserve your position", hint: "Finding your spot in your sponsor's team…" },
   { key: "wallet", label: "Confirm registration", hint: "Approve the registration in your wallet. It only costs a small gas fee." },
-  { key: "mining", label: "Activate account", hint: "Recording your account on BSC Testnet. This usually takes a few seconds." }
+  { key: "mining", label: "Activate account", hint: `Recording your account on ${NETWORK_NAME}. This usually takes a few seconds.` }
 ];
 
 export default function RegistrationWizard({
@@ -32,9 +31,10 @@ export default function RegistrationWizard({
   stage, error, txHash, onRegister, onContinue,
   registrationMode, setRegistrationMode,
   linkReferrer, preferredLeg, placementReady, placementError, onApplyInvite, joinFee, gasBalance, onSwitchAccount,
-  onCheckReferrer, usdtBalance, onMintUsdt,
+  onCheckReferrer, usdtBalance,
   referralLink, copyReferralLink, onInvest,
-  wallets, connectStage, connectError, wrongNetwork, onSwitchNetwork
+  wallets, connectStage, connectError, wrongNetwork, onSwitchNetwork,
+  networkName = NETWORK_NAME
 }) {
   const [showHelp, setShowHelp] = useState(false);
   const [copied, setCopied] = useState("");
@@ -46,7 +46,6 @@ export default function RegistrationWizard({
   const primaryRef = useRef(null);
   const [showQr, setShowQr] = useState(false);
   const [walletId, setWalletId] = useState("");
-  const [mint, setMint] = useState({ status: "idle", error: "" });
   const [choosingLeg, setChoosingLeg] = useState(false);
   const checkSeq = useRef(0);
 
@@ -129,11 +128,6 @@ export default function RegistrationWizard({
   const invited = Boolean(linkReferrer) && !editingRef;
   const lowGas = account && gasBalance !== null && gasBalance !== undefined && joinFee !== null && gasBalance < joinFee;
   const hasUsdt = Number(usdtBalance || 0) > 0;
-  const getTestUsdt = async () => {
-    setMint({ status: "minting", error: "" });
-    const problem = await onMintUsdt();
-    setMint(problem ? { status: "idle", error: problem } : { status: "done", error: "" });
-  };
   const selectedWallet = wallets.find(wallet => wallet.id === walletId) || wallets[0] || null;
   // The ROI / Compound buttons are the join action whenever a wallet can be used right here.
   const canJoin = Boolean(account) || (wallets.length > 0 && !wrongNetwork);
@@ -158,13 +152,8 @@ export default function RegistrationWizard({
         <p>Your account is active{linkReferrer ? <> with referrer <b>{short(linkReferrer)}</b></> : null}. A few quick things to do next:</p>
         <div className="reg-next">
           {hasUsdt
-            ? <div className="reg-next-item done"><span><Check size={14}/></span><div><b>Test USDT ready</b><small>You have ${Number(usdtBalance).toLocaleString("en-US", { maximumFractionDigits: 2 })} test mUSDT to invest</small></div></div>
-            : <button className="reg-next-item gold" disabled={mint.status === "minting"} onClick={getTestUsdt}>
-                <span>1</span>
-                <div><b>{mint.status === "minting" ? "Adding test USDT…" : "Get 10,000 free test USDT"}</b><small>{mint.status === "minting" ? "Confirm in your wallet, then wait a few seconds" : "Needed to create a position on the testnet"}</small></div>
-                {mint.status === "minting" ? <Loader2 className="spin" size={16}/> : <Coins size={16}/>}
-              </button>}
-          {mint.error && <p className="reg-next-error"><CircleAlert size={13}/> {mint.error}</p>}
+            ? <div className="reg-next-item done"><span><Check size={14}/></span><div><b>USDT ready</b><small>You have ${Number(usdtBalance).toLocaleString("en-US", { maximumFractionDigits: 2 })} USDT to invest</small></div></div>
+            : <div className="reg-next-item"><span>1</span><div><b>Add USDT to your wallet</b><small>Mainnet positions use real USDT.</small></div><Coins size={16}/></div>}
           <button ref={primaryRef} className={`reg-next-item ${hasUsdt ? "primary" : ""}`} onClick={onInvest}><span>2</span><div><b>Create your first position</b><small>Start earning Monday–Friday rewards</small></div><ArrowUpRight size={16}/></button>
         </div>
         {referralLink && <div className="reg-share">
@@ -193,11 +182,11 @@ export default function RegistrationWizard({
       : waitingForGas ? <div className="reg-flow">
         <div className="reg-gas-icon"><Fuel size={24}/></div>
         <span className="reg-kicker">ONE LAST THING</span>
-        <h2 id="reg-title">Add free test gas</h2>
-        <p className="reg-lead">Your wallet needs a little tBNB to pay the network fee. It's free from the official faucet.</p>
+        <h2 id="reg-title">Add BNB for gas</h2>
+        <p className="reg-lead">Your wallet needs a little BNB to pay the network fee.</p>
         <ol className="reg-gas-steps">
           <li><span>1</span><div><b>Copy your wallet address</b><button className="reg-address" onClick={() => copy(account, "addr")}>{short(account)} {copied === "addr" ? <Check size={13}/> : <Copy size={13}/>}</button></div></li>
-          <li><span>2</span><div><b>Paste it in the BNB faucet</b><a className="reg-primary small" href={FAUCET_URL} target="_blank" rel="noreferrer">Open faucet <ExternalLink size={14}/></a></div></li>
+          <li><span>2</span><div><b>Send BNB to this address from your wallet or exchange</b></div></li>
         </ol>
         <div className="reg-waiting"><Loader2 size={15}/><span>Waiting for gas… <b>We'll finish registration automatically</b> as soon as it arrives.</span></div>
         <button className="reg-text-btn center" onClick={() => onRegister()}><RefreshCw size={13}/> Check now</button>
@@ -287,7 +276,7 @@ export default function RegistrationWizard({
               </button>)}
             </div>}
             {account ? <div className="reg-account">
-                <Avatar address={account} size={22}/><span>{short(account)}</span><i/>BSC Testnet
+                <Avatar address={account} size={22}/><span>{short(account)}</span><i/>{networkName}
                 <button onClick={onSwitchAccount}>Switch</button>
               </div>
               : wallets.length === 1 && <div className="reg-account">{selectedWallet.icon ? <img src={selectedWallet.icon} alt=""/> : <Wallet size={14}/>}<span>Using {selectedWallet.name}</span></div>}
@@ -307,15 +296,15 @@ export default function RegistrationWizard({
             {refPending && <p className="reg-fee warn">{refCheck.status === "invalid" ? "Fix the referrer address above to continue." : "Checking referrer…"}</p>}
             {account && placementReady && !refPending && <p className={`reg-fee ${lowGas ? "warn" : ""}`}>
               <Fuel size={13}/>
-              {joinFee !== null ? <>One confirmation · network fee ≈ {formatBnb(joinFee)} tBNB</> : <>One confirmation · small network fee</>}
-              {gasBalance !== null && gasBalance !== undefined && <> · you have {formatBnb(gasBalance)} tBNB</>}
+              {joinFee !== null ? <>One confirmation · network fee ≈ {formatBnb(joinFee)} BNB</> : <>One confirmation · small network fee</>}
+              {gasBalance !== null && gasBalance !== undefined && <> · you have {formatBnb(gasBalance)} BNB</>}
             </p>}
-            {lowGas && <p className="reg-fee-help">Not enough tBNB for the fee yet. Tap a plan and we'll show you how to get free test BNB.</p>}
+            {lowGas && <p className="reg-fee-help">Not enough BNB for the fee yet.</p>}
             <p className="reg-hint center">You can switch between ROI and Compound later from your dashboard.</p>
           </div>
 
         : <div className="reg-cta">
-          {wrongNetwork ? <button ref={primaryRef} className="reg-primary" onClick={onSwitchNetwork}><RefreshCw size={16}/> Switch to BSC Testnet</button>
+          {wrongNetwork ? <button ref={primaryRef} className="reg-primary" onClick={onSwitchNetwork}><RefreshCw size={16}/> Switch to {networkName}</button>
             : isMobile() ? <>
                 <p className="reg-cta-note">Open this page in your wallet app. Your invitation comes with it.</p>
                 <div className="reg-wallets">{mobileWalletLinks().map(link => <a key={link.name} href={link.url}><Smartphone size={18}/><b>Open in {link.name}</b><ArrowUpRight size={15}/></a>)}</div>

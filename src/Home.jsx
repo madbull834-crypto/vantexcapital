@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { ethers } from "ethers";
 import {
-  ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, CircleAlert, Coins, Copy, Crown, ExternalLink, Fuel, Gift, LayoutDashboard, Link2, Loader2,
+  ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, Coins, Copy, Crown, Gift, LayoutDashboard, Link2,
   Menu, MessageCircle, Network, QrCode, Send, Share2, ShieldCheck, TrendingUp, UserPlus, Users, Wallet, X
 } from "lucide-react";
 import Avatar from "./Avatar";
@@ -12,20 +11,15 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 
 const money = (value, digits = 2) => Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const short = (address) => address ? `${address.slice(0, 6)}…${address.slice(-4)}` : "";
-const salaryTiers = [[1000, 25], [2000, 50], [5000, 125], [10000, 250], [20000, 500]];
-
-const faqs = [
-  ["What do I need to join?", "A free crypto wallet such as MetaMask or Trust Wallet, plus a little test BNB (tBNB) for network fees. If you don't have tBNB yet, the join window shows you where to get it free and continues automatically once it arrives."],
-  ["Do I need an email or password?", "No. Your wallet is your account. You approve each action in your wallet, and nobody else can move your funds."],
-  ["How do invitations work?", "When you open someone's referral link, you join their team automatically. If their two direct positions (Organization A and B) are full, you're placed in the next open position in their team."],
-  ["What is the difference between ROI and Compound?", "ROI packages pay up to 2×. Compound mode lets you choose Starter, Growth, or Elite: profit is withdrawable anytime, while principal stays locked until the selected earning term ends."],
-  ["Are returns guaranteed?", "No. The figures on this page are calculations from the contract terms, not promises. Rewards depend on the contract holding enough funds, and smart contracts carry risk. Only use money you can afford to lose."],
-  ["Is this live with real money?", "The app currently runs on BSC Testnet with test tokens, so you can try every feature without spending real funds."]
+const salaryTiers = [
+  [1000, 25], [2000, 50], [5000, 125], [10000, 250],
+  [20000, 500], [50000, 1250], [100000, 2500], [250000, 6250]
 ];
 
 export default function Home({
   account, connect, data, plans, compoundPlans = [], levels, selectedPlan, selectPlan, amount, changeAmount, projected,
-  isConfigured, notice, linkReferrer, openRegistration, openDashboard, startInvesting, referralLink, onMintUsdt
+  isConfigured, notice, linkReferrer, openRegistration, openDashboard, startInvesting, referralLink,
+  networkName = "BSC Mainnet"
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState(0);
@@ -36,15 +30,14 @@ export default function Home({
     try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(""), 1800); } catch {}
   };
   const shareText = "Join my team on Vantex Capital:";
-  const [mint, setMint] = useState({ status: "idle", error: "" });
-  const mintUsdt = async () => {
-    setMint({ status: "minting", error: "" });
-    const problem = await onMintUsdt();
-    setMint(problem ? { status: "idle", error: problem } : { status: "done", error: "" });
-    if (!problem) setTimeout(() => setMint(current => current.status === "done" ? { status: "idle", error: "" } : current), 4000);
-  };
-  const usdt = Number(data.balance || 0);
-  const tbnb = data.gas === null || data.gas === undefined ? null : Number(ethers.formatEther(data.gas));
+  const faqs = [
+    ["What do I need to join?", "A crypto wallet such as MetaMask or Trust Wallet, USDT for a position, and a little BNB for network fees."],
+    ["Do I need an email or password?", "No. Your wallet is your account. You approve each action in your wallet, and nobody else can move your funds."],
+    ["How do invitations work?", "When you open someone's referral link, you join their team automatically. If their two direct positions (Organization A and B) are full, you're placed in the next open position in their team."],
+    ["What is the difference between ROI and Compound?", "ROI packages pay up to 2×. Compound mode lets you choose Starter, Growth, or Elite: profit is withdrawable anytime, while principal stays locked until the selected earning term ends."],
+    ["Are returns guaranteed?", "No. The figures on this page are calculations from the contract terms, not promises. Rewards depend on the contract holding enough funds, and smart contracts carry risk. Only use money you can afford to lose."],
+    ["Is this live with real money?", "Yes. This app is configured for BSC Mainnet, where transactions use real tokens and BNB gas."]
+  ];
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -134,43 +127,16 @@ export default function Home({
         </div>
       </div>}
 
-      {isConfigured && <div className="hp-wrap">
-        <section className="hp-faucet" aria-label="Test tokens">
-          <div className="hp-faucet-icon"><Coins size={22}/></div>
-          <div className="hp-faucet-copy">
-            <span className="hp-eyebrow">BSC Testnet · free test tokens</span>
-            <h2>Get mock USDT to try Vantex</h2>
-            <p>Mock USDT is used to create positions. Registering only needs a little <b>tBNB</b> for gas.</p>
-          </div>
-          <div className="hp-faucet-side">
-            {account && <div className="hp-faucet-balances">
-              <span><Coins size={14}/> {usdt.toLocaleString("en-US", { maximumFractionDigits: 2 })} mUSDT</span>
-              <span className={tbnb === 0 ? "low" : ""}><Fuel size={14}/> {tbnb === null ? "…" : tbnb.toLocaleString("en-US", { maximumFractionDigits: 4 })} tBNB</span>
-            </div>}
-            <div className="hp-faucet-actions">
-              <button className="hp-btn gold" disabled={mint.status === "minting"} onClick={mintUsdt}>
-                {mint.status === "minting" ? <><Loader2 size={16} className="hp-spin"/> Minting… confirm in wallet</>
-                  : mint.status === "done" ? <><Check size={16}/> 10,000 mUSDT added</>
-                  : <><Coins size={16}/> {account ? "Mint 10,000 mock USDT" : "Connect & mint 10,000 mock USDT"}</>}
-              </button>
-              <a className="hp-btn ghost" href="https://www.bnbchain.org/en/testnet-faucet" target="_blank" rel="noreferrer"><Fuel size={16}/> Free tBNB for gas <ExternalLink size={14}/></a>
-            </div>
-            {mint.error && <p className="hp-faucet-error"><CircleAlert size={14}/> {mint.error}</p>}
-            {tbnb === 0 && !mint.error && <p className="hp-faucet-error warn"><Fuel size={14}/> No tBNB yet. Get some free from the faucet to pay gas for minting and registering.</p>}
-          </div>
-        </section>
-      </div>}
-
       <section className="hp-hero hp-wrap">
         <div className="hp-hero-copy">
-          <span className="hp-eyebrow">BSC Testnet contract</span>
+          <span className="hp-eyebrow">{networkName} contract</span>
           <h1>ROI terms you can inspect on-chain</h1>
           <p>Choose an amount, see the exact weekday rate and 2× limit, then track every position, claim, and referral payment from one wallet.</p>
           <div className="hp-hero-actions">
             <button className="hp-btn gold large" onClick={primaryAction}>{primaryLabel} <ArrowUpRight size={18}/></button>
             <button className="hp-btn ghost large" onClick={() => go("packages")}>See packages</button>
           </div>
-          <ul className="hp-checks"><li><Check size={15}/>No email or password</li><li><Check size={15}/>Uses free test tokens</li></ul>
+          <ul className="hp-checks"><li><Check size={15}/>No email or password</li><li><Check size={15}/>On-chain mainnet transactions</li></ul>
         </div>
 
         <div className="hp-calc" aria-label="Package calculator">
@@ -281,7 +247,7 @@ export default function Home({
           <div className="hp-brand"><span className="hp-mark">V</span><span>VANTEX<small>CAPITAL</small></span></div>
           <nav><button onClick={() => go("how")}>How it works</button><button onClick={() => go("packages")}>Packages</button><button onClick={() => go("network")}>Network</button><button onClick={openDashboard}>Dashboard</button></nav>
         </div>
-        <p className="hp-risk"><Network size={14}/> {isConfigured ? "Running on BSC Testnet with test tokens." : "Preview mode: contracts are not configured."} Figures shown are calculations from the smart contract terms, not guarantees. Rewards depend on available contract funds, and smart contracts carry risk. Only participate with funds you can afford to lose.</p>
+        <p className="hp-risk"><Network size={14}/> {isConfigured ? `Running on ${networkName} with real assets.` : "Preview mode: the mainnet contract is not configured."} Figures shown are calculations from the smart contract terms, not guarantees. Rewards depend on available contract funds, and smart contracts carry risk. Only participate with funds you can afford to lose.</p>
         <span className="hp-copy">© 2026 Vantex Capital</span>
       </div>
     </footer>

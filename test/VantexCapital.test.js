@@ -5,6 +5,7 @@ const { time } = require("@nomicfoundation/hardhat-network-helpers");
 describe("VantexCapital", function () {
   const usdt = (value) => ethers.parseUnits(String(value), 6);
   const DAY = 24 * 60 * 60;
+  const TREASURY = "0x9eea22e760d5d01e3badf8dc764eff8175982570";
 
   async function setNextBlockOnWeekday(targetDay) {
     const latest = Number(await time.latest());
@@ -22,7 +23,7 @@ describe("VantexCapital", function () {
     const VantexCapital = await ethers.getContractFactory("VantexCapital");
     const vantex = await upgrades.deployProxy(
       VantexCapital,
-      [await token.getAddress(), 6, owner.address],
+      [await token.getAddress(), 6, owner.address, TREASURY],
       { initializer: "initialize", kind: "uups" }
     );
     await vantex.waitForDeployment();
@@ -48,6 +49,16 @@ describe("VantexCapital", function () {
     await vantex.connect(bob).registerWithMode(owner.address, 1, 0, 1);
     expect(await vantex.rewardMode(alice.address)).to.equal(0);
     expect(await vantex.rewardMode(bob.address)).to.equal(1);
+  });
+
+  it("sends all new investment principal directly to the configured treasury", async function () {
+    const { owner, token, vantex } = await fixture();
+    const treasuryBefore = await token.balanceOf(TREASURY);
+    const ownerBefore = await token.balanceOf(owner.address);
+    await expect(vantex.invest(usdt(100), 0)).to.emit(vantex, "Invested");
+    expect(await token.balanceOf(TREASURY)).to.equal(treasuryBefore + usdt(100));
+    expect(await token.balanceOf(owner.address)).to.equal(ownerBefore - usdt(100));
+    expect(await vantex.treasury()).to.equal(ethers.getAddress(TREASURY));
   });
 
   it("allows only the owner to upgrade while preserving registrations and positions", async function () {
@@ -261,6 +272,37 @@ describe("VantexCapital", function () {
     const before = await token.balanceOf(owner.address);
     await vantex.claimSalary();
     expect(await token.balanceOf(owner.address)).to.equal(before + usdt(25));
+  });
+
+  it("supports all eight salary tiers and pays the new highest rank", async function () {
+    const { owner, alice, bob, token, vantex } = await fixture();
+    const tiers = [
+      [1000n, 25n], [2000n, 50n], [5000n, 125n], [10000n, 250n],
+      [20000n, 500n], [50000n, 1250n], [100000n, 2500n], [250000n, 6250n]
+    ];
+    expect(await vantex.SALARY_RANKS()).to.equal(8);
+    for (let rank = 1; rank <= tiers.length; rank += 1) {
+      expect(await vantex.salaryTier(rank)).to.deep.equal(tiers[rank - 1]);
+    }
+    await expect(vantex.salaryTier(0)).to.be.revertedWithCustomError(vantex, "InvalidAmount");
+    await expect(vantex.salaryTier(9)).to.be.revertedWithCustomError(vantex, "InvalidAmount");
+
+    await token.mint(alice.address, usdt(25_000));
+    await token.mint(bob.address, usdt(25_000));
+    await vantex.connect(alice).register(owner.address, 0, 0);
+    await vantex.connect(bob).register(owner.address, 1, 0);
+    for (let i = 0; i < 50; i += 1) {
+      await vantex.connect(alice).invest(usdt(2500), 3);
+      await vantex.connect(bob).invest(usdt(2500), 3);
+    }
+
+    expect(await vantex.balancedBusiness(owner.address)).to.equal(usdt(250_000));
+    expect(await vantex.currentSalaryRank(owner.address)).to.equal(8);
+    expect((await vantex.members(owner.address)).salaryRank).to.equal(8);
+    await time.increase(15 * DAY);
+    const before = await token.balanceOf(owner.address);
+    await vantex.claimSalary();
+    expect(await token.balanceOf(owner.address)).to.equal(before + usdt(6250));
   });
 
   it("uses indirect team business for salary qualification", async function () {

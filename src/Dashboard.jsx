@@ -13,12 +13,17 @@ import {
 const DAY = 86_400;
 const MIN_CLAIM = 5; // USDT, mirrors MIN_CLAIM_USD in the contract
 const SALARY_CYCLE = 15 * DAY;
-const EXPLORER = "https://testnet.bscscan.com/address/";
-const TX_EXPLORER = "https://testnet.bscscan.com/tx/";
+const EXPLORER_BASE = (import.meta.env.VITE_EXPLORER_URL || "https://bscscan.com").replace(/\/$/, "");
+const EXPLORER = `${EXPLORER_BASE}/address/`;
+const TX_EXPLORER = `${EXPLORER_BASE}/tx/`;
 const planNames = ["Package 1", "Package 2", "Package 3", "Package 4", "Starter", "Growth", "Elite"];
 const planColors = ["gold", "blue", "purple", "green", "blue", "green", "purple"];
 const isCompoundPlan = (plan) => plan >= 4;
-const salaryTiers = [{ need: 1000, pay: 25 }, { need: 2000, pay: 50 }, { need: 5000, pay: 125 }, { need: 10000, pay: 250 }, { need: 20000, pay: 500 }];
+const salaryTiers = [
+  { need: 1000, pay: 25 }, { need: 2000, pay: 50 }, { need: 5000, pay: 125 },
+  { need: 10000, pay: 250 }, { need: 20000, pay: 500 }, { need: 50000, pay: 1250 },
+  { need: 100000, pay: 2500 }, { need: 250000, pay: 6250 }
+];
 
 const money = (value, digits = 2) => Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const short = (address) => address ? `${address.slice(0, 6)}…${address.slice(-4)}` : "";
@@ -73,7 +78,8 @@ export default function Dashboard(props) {
     setSelectedPlan, amount, setAmount, projected, transact, tokenDecimals,
     registrationMode, setRegistrationMode,
     referralLink, copyReferralLink, linkReferrer, openRegistration, levels = [],
-    refresh, clearNotice, onSwitchAccount, onHome, loadTeam, loadRoiIncome, loadRoiHistory
+    refresh, clearNotice, onSwitchAccount, onHome, loadTeam, loadRoiIncome, loadRoiHistory,
+    networkName = "BSC Mainnet"
   } = props;
 
   const [section, setSection] = useState("overview");
@@ -230,7 +236,6 @@ export default function Dashboard(props) {
 
   const steps = [
     { done: registered, label: "Join Vantex", hint: "One wallet confirmation", action: openRegistration, cta: "Join now" },
-    { done: Number(data.balance) > 0 || positions.length > 0, label: "Get test mUSDT", hint: "Free tokens for the testnet", action: () => transact("mint"), cta: "Get 10,000" },
     { done: positions.length > 0, label: "Create your first position", hint: "Packages start at $1", action: () => setSection(compoundMode ? "compound" : "roi"), cta: "Choose package" },
     { done: hasDirect, label: "Invite your first member", hint: "Share your referral link", action: () => setSection("team"), cta: "Get link" }
   ];
@@ -300,7 +305,7 @@ export default function Dashboard(props) {
       <span>Your plan</span>
       <div><button className={registrationMode === 0 ? "active" : ""} onClick={() => setRegistrationMode(0)}>ROI</button><button className={registrationMode === 1 ? "active" : ""} onClick={() => setRegistrationMode(1)}>Compound</button></div>
     </div>}
-    {account && Number(data.balance) < Number(amount || 0) && <p className="db-inline-warn"><CircleAlert size={14}/> Your wallet has ${money(data.balance)} mUSDT. <button onClick={() => transact("mint")} disabled={busy}>Get test tokens</button></p>}
+    {account && Number(data.balance) < Number(amount || 0) && <p className="db-inline-warn"><CircleAlert size={14}/> Your wallet has ${money(data.balance)} USDT. Add USDT to continue.</p>}
     <button className="db-btn dark full" disabled={busy} onClick={() => transact("invest")}>{busy ? "Processing…" : !account ? "Connect wallet to continue" : registered ? "Create position" : "Join & create position"}<ArrowUpRight size={17}/></button>
     <p className="db-fine">Estimates follow the contract terms and are not guaranteed.</p>
   </section>;
@@ -399,7 +404,7 @@ export default function Dashboard(props) {
     {ReferralCard}
 
     <section className="db-stats">
-      <article><div className="db-stat-icon blue"><Wallet size={18}/></div><span>Wallet balance</span><strong>${money(data.balance)}</strong><button className="db-mini-btn" disabled={busy || !account} onClick={() => transact("mint")}><Plus size={13}/> Get test mUSDT</button></article>
+      <article><div className="db-stat-icon blue"><Wallet size={18}/></div><span>Wallet balance</span><strong>${money(data.balance)}</strong><small>USDT available for positions</small></article>
       <article><div className="db-stat-icon gold"><BriefcaseBusiness size={18}/></div><span>Active capital</span><strong>${money(live.activeCapital)}</strong><small>{live.rows.filter(row => row.active).length} active · <b className="up">${money(live.profitPerDay)} profit/day</b></small></article>
       <article><div className="db-stat-icon green"><TrendingUp size={18}/></div><span>Total earned</span><strong>${money(live.earnedTotal)}</strong><small>${money(totalProfitEarned)} ROI{compoundPrincipalUnlocked > 0 ? ` · $${money(compoundPrincipalUnlocked)} principal unlocked` : ""} · ${money(data.referralEarnings)} referral</small></article>
       <article><div className="db-stat-icon violet"><Users size={18}/></div><span>Balanced team volume</span><strong>${money(balanced, 0)}</strong><small>{salaryRank ? `Salary rank ${salaryRank}` : "Counts toward salary"}</small></article>
@@ -833,7 +838,7 @@ export default function Dashboard(props) {
       <button className="db-brand" onClick={onHome}><span>V</span><div>VANTEX<small>CAPITAL</small></div></button>
       <nav>{navigation.map(([key, Icon, label]) => <button key={key} className={section === key ? "active" : ""} onClick={() => setSection(key)}><Icon size={18}/><span>{label}</span></button>)}</nav>
       <div className="db-side-foot">
-        {account && <div className="db-side-account"><Avatar address={account} size={34}/><div><b>{short(account)}</b><span><i/>BSC Testnet</span></div></div>}
+        {account && <div className="db-side-account"><Avatar address={account} size={34}/><div><b>{short(account)}</b><span><i/>{networkName}</span></div></div>}
         <button className="db-back" onClick={onHome}><ArrowLeft size={15}/> Back to website</button>
       </div>
     </aside>
@@ -841,7 +846,7 @@ export default function Dashboard(props) {
     <main className="db-main">
       <header className="db-topbar">
         <div>
-          <span className="db-kicker">BSC Testnet</span>
+          <span className="db-kicker">{networkName}</span>
           <h1>{titles[section]}</h1>
         </div>
         <div className="db-top-actions">
@@ -851,7 +856,7 @@ export default function Dashboard(props) {
             {walletMenu && <>
               <div className="db-menu-backdrop" onClick={() => setWalletMenu(false)}/>
               <div className="db-menu">
-                <div className="db-menu-head"><Avatar address={account} size={36}/><div><b>{short(account)}</b><span>{registered ? "Member" : "Not joined yet"} · BSC Testnet</span></div></div>
+                <div className="db-menu-head"><Avatar address={account} size={36}/><div><b>{short(account)}</b><span>{registered ? "Member" : "Not joined yet"} · {networkName}</span></div></div>
                 <button onClick={() => { copy(account, "addr"); }}>{copied === "addr" ? <Check size={15}/> : <Copy size={15}/>} {copied === "addr" ? "Copied" : "Copy address"}</button>
                 <a href={EXPLORER + account} target="_blank" rel="noreferrer"><ExternalLink size={15}/> View on BscScan</a>
                 <button onClick={() => { setWalletMenu(false); onSwitchAccount?.(); }}><Repeat size={15}/> Switch account</button>

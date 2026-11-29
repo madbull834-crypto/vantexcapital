@@ -4,12 +4,13 @@ import { ethers } from "ethers";
 import Dashboard from "./Dashboard";
 import Home from "./Home";
 import RegistrationWizard from "./RegistrationWizard";
-import { connectErrorMessage, isOnTestnet, lastWallet, rememberWallet, requestAccount, useWallets } from "./wallet";
+import { CHAIN_ID, NETWORK_NAME, connectErrorMessage, isOnTargetNetwork, lastWallet, rememberWallet, requestAccount, useWallets } from "./wallet";
 import "./styles.css";
 
 const CONTRACT_ADDRESS = import.meta.env.VITE_VANTEX_ADDRESS || "";
 const TOKEN_ADDRESS = import.meta.env.VITE_TOKEN_ADDRESS || "";
 const TOKEN_DECIMALS = Number(import.meta.env.VITE_TOKEN_DECIMALS || 6);
+const DEPLOYMENT_BLOCK = Number(import.meta.env.VITE_DEPLOYMENT_BLOCK || 0);
 const ZERO = "0x0000000000000000000000000000000000000000";
 const REFERRAL_PARAMS = new URLSearchParams(window.location.search);
 const REF_STORAGE_KEY = "vantex-referral";
@@ -25,7 +26,7 @@ const STORED_REFERRAL = storage.get();
 const LINK_REFERRER = QUERY_REFERRER || (ethers.isAddress(STORED_REFERRAL?.ref || "") ? STORED_REFERRAL.ref : "");
 const LINK_LEG = QUERY_REFERRER ? (REFERRAL_PARAMS.get("leg") === "1" ? 1 : 0) : (STORED_REFERRAL?.leg === 1 ? 1 : 0);
 // Used for read-only checks before a wallet is connected (e.g. verifying a referral link).
-const BSC_RPC = import.meta.env.VITE_READ_RPC || "https://data-seed-prebsc-1-s1.bnbchain.org:8545";
+const BSC_RPC = import.meta.env.VITE_READ_RPC || "https://bsc-dataseed.bnbchain.org";
 const AUTO_OPEN_REGISTRATION = Boolean(QUERY_REFERRER) || REFERRAL_PARAMS.get("action") === "register";
 // Set by the "Open in MetaMask / Trust Wallet" deep links: connect as soon as the page opens inside the wallet app.
 const AUTO_CONNECT = REFERRAL_PARAMS.get("autoconnect") === "1";
@@ -81,8 +82,7 @@ const TOKEN_ABI = [
   "function allowance(address,address) view returns (uint256)",
   "function balanceOf(address) view returns (uint256)",
   "function name() view returns (string)",
-  "function nonces(address) view returns (uint256)",
-  "function mint(address,uint256)"
+  "function nonces(address) view returns (uint256)"
 ];
 
 const plans = [
@@ -115,7 +115,7 @@ const friendlyError = (error) => {
   if (revertName === "Paused") return "Transactions are temporarily paused by the contract owner.";
   if (revertName === "TooManyPositions") return "This wallet has reached the maximum number of positions.";
   const message = error?.shortMessage || error?.reason || error?.message || "Transaction failed.";
-  if (/insufficient funds/i.test(message)) return "You need BSC Testnet BNB in this wallet to pay transaction gas.";
+  if (/insufficient funds/i.test(message)) return "You need BNB in this wallet to pay transaction gas.";
   return message;
 };
 
@@ -150,7 +150,7 @@ function App() {
   const walletsRef = useRef(wallets);
   walletsRef.current = wallets;
   const autoOpened = useRef(false);
-  const isConfigured = ethers.isAddress(CONTRACT_ADDRESS) && ethers.isAddress(TOKEN_ADDRESS);
+  const isConfigured = ethers.isAddress(CONTRACT_ADDRESS) && ethers.isAddress(TOKEN_ADDRESS) && DEPLOYMENT_BLOCK > 0;
 
   const signerContract = async () => new ethers.Contract(CONTRACT_ADDRESS, VANTEX_ABI, await provider.getSigner());
   // Breadth-first search for the next open slot, querying each tree level in parallel.
@@ -236,10 +236,10 @@ function App() {
         const eth = remembered.provider;
         const [accounts, chainId] = await Promise.all([eth.request({ method: "eth_accounts" }), eth.request({ method: "eth_chainId" })]);
         if (cancelled) return;
-        if (AUTO_CONNECT && (!accounts?.[0] || !isOnTestnet(chainId))) { clearAutoConnectParam(); await connect(eth); return; }
+        if (AUTO_CONNECT && (!accounts?.[0] || !isOnTargetNetwork(chainId))) { clearAutoConnectParam(); await connect(eth); return; }
         if (!accounts?.[0]) return;
         setWalletProvider(eth);
-        if (!isOnTestnet(chainId)) { setConnectError("Your wallet is on a different network. Switch to BSC Testnet to continue."); return; }
+        if (!isOnTargetNetwork(chainId)) { setConnectError(`Your wallet is on a different network. Switch to ${NETWORK_NAME} to continue.`); return; }
         const restored = new ethers.BrowserProvider(eth);
         setProvider(restored); setAccount(accounts[0]);
         await load(restored, accounts[0]);
@@ -274,7 +274,7 @@ function App() {
     try {
       const signer = await activeProvider.getSigner();
       const contract = new ethers.Contract(CONTRACT_ADDRESS, VANTEX_ABI, signer);
-      // No gas yet: show the faucet and resume automatically once tBNB arrives.
+      // No gas yet: show funding instructions and resume automatically once BNB arrives.
       if ((await activeProvider.getBalance(activeAccount)) === 0n) { setRegistrationStage("gas"); return; }
       // If someone takes the chosen slot first, pick the next open one and retry automatically.
       for (let attempt = 0; ; attempt++) {
@@ -338,15 +338,15 @@ function App() {
   };
 
   // Payments made before the contract stored ROI-on-ROI history only exist as ReferralPaid events.
-  // Most public BSC Testnet nodes refuse log queries, so a node that serves them is used for this one range.
-  const LOG_RPC = import.meta.env.VITE_LOG_RPC || "https://bsc-prebsc-dataseed.bnbchain.org";
-  const LEGACY_FROM = Number(import.meta.env.VITE_LEGACY_FROM_BLOCK || 143762151);
-  const LEGACY_TO = Number(import.meta.env.VITE_LEGACY_TO_BLOCK || 144549833);
+  // A dedicated log RPC can be configured for historical event queries.
+  const LOG_RPC = import.meta.env.VITE_LOG_RPC || BSC_RPC;
+  const LEGACY_FROM = Number(import.meta.env.VITE_LEGACY_FROM_BLOCK || DEPLOYMENT_BLOCK);
+  const LEGACY_TO = Number(import.meta.env.VITE_LEGACY_TO_BLOCK || LEGACY_FROM - 1);
   const LOG_SPAN = 5000;
   const loadLegacyRoiPayments = async (account) => {
     const cacheKey = `vantex-legacy-roi:${CONTRACT_ADDRESS}:${account}`.toLowerCase();
     try { const cached = JSON.parse(localStorage.getItem(cacheKey) || "null"); if (Array.isArray(cached)) return cached; } catch {}
-    const logProvider = new ethers.JsonRpcProvider(LOG_RPC, 97, { staticNetwork: true });
+    const logProvider = new ethers.JsonRpcProvider(LOG_RPC, CHAIN_ID, { staticNetwork: true });
     const iface = new ethers.Interface(["event ReferralPaid(address indexed earner, address indexed source, uint8 level, uint256 amount)"]);
     const topics = [iface.getEvent("ReferralPaid").topicHash, ethers.zeroPadValue(account, 32)];
     const ranges = [];
@@ -428,7 +428,7 @@ function App() {
   // Complete personal ROI activity is reconstructed from the contract's immutable event log.
   const loadRoiHistory = async (account) => {
     if (!account || !isConfigured) return [];
-    const logProvider = new ethers.JsonRpcProvider(LOG_RPC, 97, { staticNetwork: true });
+    const logProvider = new ethers.JsonRpcProvider(LOG_RPC, CHAIN_ID, { staticNetwork: true });
     const iface = new ethers.Interface([
       "event Invested(address indexed member,uint256 indexed positionId,uint256 amount,uint8 plan,uint16 dailyRateBps,uint40 endsAt)",
       "event RoiClaimed(address indexed member,uint256 amount)"
@@ -614,29 +614,6 @@ function App() {
     } finally { setConnectStage("idle"); }
   };
 
-  // Free test tokens for the testnet, used from the join window's success screen.
-  // Returns an error message, or "" when the tokens arrived.
-  const mintTestUsdt = async (session) => {
-    const activeProvider = session?.provider || provider;
-    const activeAccount = session?.account || account;
-    if (!activeAccount || !activeProvider || !isConfigured) return "Connect your wallet first.";
-    try {
-      const token = new ethers.Contract(TOKEN_ADDRESS, TOKEN_ABI, await activeProvider.getSigner());
-      const tx = await token.mint(activeAccount, ethers.parseUnits("10000", TOKEN_DECIMALS));
-      await tx.wait();
-      await load(activeProvider, activeAccount);
-      return "";
-    } catch (error) { return friendlyError(error); }
-  };
-
-  // Home page version: connects the wallet first if needed, then mints. Anyone can mint; joining isn't required.
-  const mintFromHome = async () => {
-    if (!isConfigured) return "Test tokens are available once the contracts are configured.";
-    const session = account && provider ? { provider, account } : await connect();
-    if (!session) return "Connect your wallet to get test tokens.";
-    return mintTestUsdt(session);
-  };
-
   // One tap: connect, switch network and register without stopping in between.
   const connectAndRegister = async (chosen, mode) => {
     const session = account && provider ? { provider, account } : await connect(chosen);
@@ -644,7 +621,7 @@ function App() {
     await registerMember(session, mode);
   };
 
-  // While waiting for faucet gas, poll the balance and continue registration by itself.
+  // While waiting for BNB gas, poll the balance and continue registration by itself.
   useEffect(() => {
     if (registrationStage !== "gas" || !provider || !account) return;
     let stopped = false;
@@ -671,9 +648,9 @@ function App() {
         const [accounts, chainId] = await Promise.all([eth.request({ method: "eth_accounts" }), eth.request({ method: "eth_chainId" })]);
         setRegistrationStage("idle"); setRegistrationError("");
         if (!accounts?.[0]) { setAccount(""); setProvider(null); return; }
-        if (!isOnTestnet(chainId)) {
+        if (!isOnTargetNetwork(chainId)) {
           setAccount(""); setProvider(null);
-          setConnectError("Your wallet switched to a different network. Switch back to BSC Testnet to continue.");
+          setConnectError(`Your wallet switched to a different network. Switch back to ${NETWORK_NAME} to continue.`);
           return;
         }
         setConnectError("");
@@ -704,10 +681,7 @@ function App() {
     try {
       const contract = await signerContract();
       let tx;
-      if (kind === "mint") {
-        const token = new ethers.Contract(TOKEN_ADDRESS, TOKEN_ABI, await provider.getSigner());
-        tx = await token.mint(account, ethers.parseUnits("10000", TOKEN_DECIMALS));
-      } else if (kind === "invest") {
+      if (kind === "invest") {
         const value = ethers.parseUnits(amount || "0", TOKEN_DECIMALS);
         const signer = await provider.getSigner();
         const token = new ethers.Contract(TOKEN_ADDRESS, TOKEN_ABI, signer);
@@ -715,7 +689,7 @@ function App() {
         const numericAmount = Number(amount);
         if (!Number.isFinite(numericAmount) || numericAmount < plan.min || numericAmount > plan.max) throw new Error(`Enter an amount from $${plan.min.toLocaleString()} to $${plan.max.toLocaleString()} for ${plan.name}.`);
         const balance = await token.balanceOf(account);
-        if (balance < value) throw new Error(`Insufficient test mUSDT. Mint tokens first; this wallet has ${ethers.formatUnits(balance, TOKEN_DECIMALS)} mUSDT.`);
+        if (balance < value) throw new Error(`Insufficient USDT. This wallet has ${ethers.formatUnits(balance, TOKEN_DECIMALS)} USDT.`);
         const currentMember = await contract.members(account);
         let permitDetails;
         try {
@@ -725,13 +699,13 @@ function App() {
           let placement = { referrer, leg };
           if (!currentMember.registered) {
             placement = await selectRegistrationPlacement(contract);
-            setNotice("Current testnet contracts require registration confirmation…");
+            setNotice("Registration confirmation required…");
             const registration = await registerCall(contract, placement, registrationMode);
             await registration.wait();
           }
           const allowance = await token.allowance(account, CONTRACT_ADDRESS);
           if (allowance < value) {
-            setNotice("Current testnet contracts require token approval confirmation…");
+            setNotice("Token approval confirmation required…");
             const approval = await token.approve(CONTRACT_ADDRESS, value);
             await approval.wait();
           }
@@ -774,7 +748,6 @@ function App() {
       setNotice("Transaction submitted. Waiting for confirmation…");
       await tx.wait();
       setNotice({
-        mint: "10,000 test mUSDT added to your wallet.",
         claimRoi: "Rewards claimed to your wallet.",
         claimSalary: "Salary claimed to your wallet.",
         setRewardMode: arg === 1 ? "Auto Compound is on. Rewards will be reinvested." : "Rewards will now be paid to your wallet."
@@ -840,7 +813,7 @@ function App() {
     onCheckReferrer={checkReferrer}
     joinFee={joinFee} onSwitchAccount={switchAccount}
     placementReady={placementReady} placementError={placementError} gasBalance={data.gas}
-    usdtBalance={data.balance} onMintUsdt={() => mintTestUsdt()}
+    usdtBalance={data.balance} networkName={NETWORK_NAME}
     referralLink={referralLink} copyReferralLink={copyReferralLink} onInvest={startFirstPosition}
     wallets={wallets} connectStage={connectStage} connectError={connectError}
     wrongNetwork={Boolean(walletProvider) && !account} onSwitchNetwork={switchNetwork}
@@ -853,7 +826,7 @@ function App() {
     referralLink, copyReferralLink, linkReferrer: inviter.ref,
     compoundPlans, openRegistration, levels, loadRoiHistory,
     refresh: () => load(), clearNotice: () => setNotice(""), onSwitchAccount: switchAccount, loadTeam, loadRoiIncome
-  }} tokenDecimals={TOKEN_DECIMALS} onHome={openHome}/>{wizard}</>;
+  }} tokenDecimals={TOKEN_DECIMALS} onHome={openHome} networkName={NETWORK_NAME}/>{wizard}</>;
 
   const startInvesting = () => {
     window.location.hash = "/dashboard"; setRoute("dashboard");
@@ -863,7 +836,7 @@ function App() {
   return <><Home {...{
     account, connect, data, plans, compoundPlans, levels, selectedPlan, selectPlan, amount, changeAmount, projected,
     isConfigured, notice, linkReferrer: inviter.ref, openRegistration, openDashboard, startInvesting, referralLink,
-    onMintUsdt: mintFromHome
+    networkName: NETWORK_NAME
   }}/>{wizard}</>;
 }
 

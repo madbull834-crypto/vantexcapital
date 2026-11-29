@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 
-export const BSC_TESTNET_CHAIN_ID = "0x61";
-export const BSC_TESTNET = {
-  chainId: BSC_TESTNET_CHAIN_ID,
-  chainName: "BSC Testnet",
-  nativeCurrency: { name: "Test BNB", symbol: "tBNB", decimals: 18 },
-  rpcUrls: ["https://data-seed-prebsc-1-s1.bnbchain.org:8545", "https://bsc-testnet-rpc.publicnode.com"],
-  blockExplorerUrls: ["https://testnet.bscscan.com"]
+export const CHAIN_ID = Number(import.meta.env.VITE_CHAIN_ID || 56);
+export const NETWORK_NAME = import.meta.env.VITE_NETWORK_NAME || "BSC Mainnet";
+export const EXPLORER_URL = (import.meta.env.VITE_EXPLORER_URL || "https://bscscan.com").replace(/\/$/, "");
+export const TARGET_CHAIN_ID = `0x${CHAIN_ID.toString(16)}`;
+export const TARGET_NETWORK = {
+  chainId: TARGET_CHAIN_ID,
+  chainName: NETWORK_NAME,
+  nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+  rpcUrls: [import.meta.env.VITE_READ_RPC || "https://bsc-dataseed.bnbchain.org"],
+  blockExplorerUrls: [EXPLORER_URL]
 };
 
 const LAST_WALLET_KEY = "vantex-wallet";
@@ -14,7 +17,7 @@ export const rememberWallet = (id) => { try { localStorage.setItem(LAST_WALLET_K
 export const lastWallet = () => { try { return localStorage.getItem(LAST_WALLET_KEY) || ""; } catch { return ""; } };
 
 export const isMobile = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-export const isOnTestnet = (chainId) => typeof chainId === "string" && parseInt(chainId, 16) === parseInt(BSC_TESTNET_CHAIN_ID, 16);
+export const isOnTargetNetwork = (chainId) => typeof chainId === "string" && parseInt(chainId, 16) === CHAIN_ID;
 
 const injectedName = (eth) => eth?.isTrust || eth?.isTrustWallet ? "Trust Wallet"
   : eth?.isTokenPocket ? "TokenPocket"
@@ -63,28 +66,28 @@ export const connectErrorMessage = (error) => {
   return error?.message || "Couldn't connect to your wallet. Please try again.";
 };
 
-// Asks for account access first, then moves the wallet to BSC Testnet (adding the network if needed).
+// Asks for account access first, then moves the wallet to the configured BSC network.
 export async function requestAccount(eth, onStep = () => {}) {
   onStep("approve");
   const accounts = await eth.request({ method: "eth_requestAccounts" });
   if (!accounts?.[0]) throw new Error("No account was shared. Unlock your wallet and try again.");
   onStep("network");
-  await ensureTestnet(eth);
+  await ensureNetwork(eth);
   return accounts[0];
 }
 
-export async function ensureTestnet(eth) {
-  if (isOnTestnet(await eth.request({ method: "eth_chainId" }))) return;
+export async function ensureNetwork(eth) {
+  if (isOnTargetNetwork(await eth.request({ method: "eth_chainId" }))) return;
   try {
-    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: BSC_TESTNET_CHAIN_ID }] });
+    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: TARGET_CHAIN_ID }] });
   } catch (error) {
     const code = walletErrorCode(error);
     const unknownChain = code === 4902 || code === -32603 || /unrecognized|not added|unknown chain|add it first/i.test(error?.message || "");
     if (!unknownChain) throw error;
-    await eth.request({ method: "wallet_addEthereumChain", params: [BSC_TESTNET] });
+    await eth.request({ method: "wallet_addEthereumChain", params: [TARGET_NETWORK] });
   }
-  if (!isOnTestnet(await eth.request({ method: "eth_chainId" }))) {
-    const wrongNetwork = new Error("Your wallet is still on another network. Approve the switch to BSC Testnet to continue.");
+  if (!isOnTargetNetwork(await eth.request({ method: "eth_chainId" }))) {
+    const wrongNetwork = new Error(`Your wallet is still on another network. Approve the switch to ${NETWORK_NAME} to continue.`);
     wrongNetwork.code = "WRONG_NETWORK";
     throw wrongNetwork;
   }

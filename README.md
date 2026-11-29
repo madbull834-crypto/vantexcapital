@@ -9,7 +9,8 @@ Full-stack EVM implementation of the supplied Vantex Capital brochure: a Solidit
 - Registration supports `ROI` mode for claimable rewards or `Auto Compound` mode. The permissionless automation entry point processes an opted-in member at most once per Monday–Friday UTC day; an external keeper must submit that daily transaction.
 - Team deposits continue to propagate through the binary A/B organization for salary qualification.
 - Binary A/B registration with selectable 60/40 or 40/60 volume normalization.
-- Salary ranks at $1k/$2k/$5k/$10k/$20k business, paid $25/$50/$125/$250/$500 every 15 days for six cycles.
+- Eight salary ranks at $1k/$2k/$5k/$10k/$20k/$50k/$100k/$250k business, paid $25/$50/$125/$250/$500/$1,250/$2,500/$6,250 every 15 days for six cycles.
+- New investment principal is transferred directly to the configured treasury. ROI, referral, salary, and returned-principal claims are paid only from the separately funded contract reward pool.
 
 ## BSC Testnet contracts
 
@@ -42,6 +43,44 @@ To upgrade the existing proxy (for example to add sponsor tracking for "people w
 
 To upgrade the implementation while preserving proxy state, set `VANTEX_PROXY_ADDRESS` to the proxy and run `npm run upgrade:testnet`. Only the contract owner can authorize a UUPS upgrade. Keep storage variables append-only across versions and commit the `.openzeppelin/bsc-testnet.json` deployment manifest.
 
+## BSC mainnet deployment
+
+### Current BSC Mainnet contracts
+
+- Vantex UUPS proxy: `0x7deA6E17842011A71948B415f66d07bB5317331F`
+- Implementation: `0x9D648EF1c739db29a2a5186acE062Ad877dA0918`
+- Payment token (USDT): `0x55d398326f99059fF775485246999027B3197955`
+- Treasury: `0x9eea22e760d5d01e3badf8dc764eff8175982570`
+- Owner: `0x8c660f7A2005b901E4b5fbfD487954FB368e1a7a`
+- Deployment block: `136358790`
+- Deployment transaction: `0xf26ecbf4dc6fd9c800079c6a07670789ae335f9dbf11ab69fce418285815dcd8`
+
+Mainnet deployment is intentionally fail-closed: it will not create a mock token, it reads the real payment token's decimals on-chain, validates the UUPS implementation, requires an explicit owner address, and requires a one-time confirmation phrase.
+
+1. Obtain an independent smart-contract security audit and legal review. This contract accepts real assets, advertises financial returns, uses referral rewards, and allows the owner to pause, upgrade, and withdraw tokens.
+2. Choose and independently verify the mainnet payment-token contract. Use a standard ERC-20 without transfer fees or rebasing behavior.
+3. Use a dedicated funded deployment wallet and set `CONTRACT_OWNER` to a secured multisig where practical.
+4. Copy `.env.mainnet.example` to `.env`, fill every address, and remove any testnet values. Never commit `.env` or private keys.
+5. Run the non-broadcasting checks:
+
+```bash
+npm ci
+npm run compile
+npm test
+npm run build
+npm run preflight:mainnet
+```
+
+6. Recheck the displayed chain ID, deployer, owner, token address, symbol, and decimals. Then set `MAINNET_DEPLOY_CONFIRM=DEPLOY_VANTEX_BSC_MAINNET` and deploy:
+
+```bash
+npm run deploy:mainnet
+```
+
+7. Save the proxy, implementation, transaction, and deployment block printed by the script. Commit `.openzeppelin/bsc.json`. Put the proxy and deployment block into the `VITE_*` settings, rebuild the frontend, verify the implementation on BscScan, fund the reward pool, and perform a small end-to-end transaction before public launch.
+
+The deployment script does not fund rewards automatically on mainnet. Because 100% of each investment is forwarded to the treasury, the contract must be funded separately with enough payment tokens for ROI, returned principal, referral rewards, and salary claims. Monitor solvency continuously; otherwise claims revert as insolvent.
+
 ## Important assumptions and risk notes
 
-The source brochure does not specify a blockchain, token, withdrawal policy, or how 60/40 organization volume is calculated. This implementation uses BSC Testnet, a 6-decimal mock stablecoin, caps every position at a 2× payout, and normalizes balanced volume against the selected split. It does not promise solvency or profit; rewards require sufficient token funding. Commission and financial-product rules vary by jurisdiction. Obtain a security audit and legal review before any production deployment.
+The testnet configuration uses a 6-decimal mock stablecoin; mainnet reads the selected token's decimals on-chain. The contract caps every ROI position at a 2× payout. It does not promise solvency or profit; rewards require sufficient token funding. Commission and financial-product rules vary by jurisdiction. Do not treat passing automated tests as a security audit.
