@@ -126,10 +126,9 @@ export default function RegistrationWizard({
   // Don't let someone join by accident while a referrer they typed is still being checked or is invalid.
   const refPending = editingRef && refText.trim() !== "" && refCheck.status !== "idle";
   const invited = Boolean(linkReferrer) && !editingRef;
-  const lowGas = account && gasBalance !== null && gasBalance !== undefined && joinFee !== null && gasBalance < joinFee;
   const hasUsdt = Number(usdtBalance || 0) > 0;
   const selectedWallet = wallets.find(wallet => wallet.id === walletId) || wallets[0] || null;
-  // The ROI / Compound buttons are the join action whenever a wallet can be used right here.
+  // Free registration is disabled; these buttons continue to the required first investment.
   const canJoin = Boolean(account) || (wallets.length > 0 && !wrongNetwork);
   const joinDisabled = !isConfigured || refPending || (Boolean(account) && (!placementReady || Boolean(placementError)));
   const join = (mode) => {
@@ -137,7 +136,7 @@ export default function RegistrationWizard({
     if (account) onRegister(mode);
     else if (selectedWallet) onContinue(selectedWallet.provider, mode);
   };
-  const joinLabel = (title) => stage === "error" ? "Try again" : !account && selectedWallet ? `Join with ${title}` : editingRef && !linkReferrer ? `Join with ${title}, no referrer` : `Join with ${title}`;
+  const joinLabel = (title) => stage === "error" ? "Try again" : `Continue with ${title}`;
 
   const close = () => { if (!inFlow) onClose(); };
 
@@ -198,9 +197,9 @@ export default function RegistrationWizard({
             <h2 id="reg-title">{short(linkReferrer)} invited you to Vantex</h2>
           </> : <>
             <span className="reg-kicker">Account setup</span>
-            <h2 id="reg-title">Join Vantex</h2>
+            <h2 id="reg-title">Start with an investment</h2>
           </>}
-        <p className="reg-lead">No email or password. Your wallet is your account.</p>
+        <p className="reg-lead">Choose your referral placement and investment type. Membership activates with your first position.</p>
 
         <div className="reg-sponsor">
           <span className="reg-section-label">Who referred you?</span>
@@ -268,7 +267,7 @@ export default function RegistrationWizard({
         {!isConfigured && <div className="reg-warn"><CircleAlert size={14}/><span>Contracts aren't configured yet, so registration is disabled in preview mode.</span></div>}
 
         {canJoin ? <div className="reg-join">
-            <span className="reg-section-label">{invited ? "Accept your invite with a plan" : "Join with a plan"}</span>
+            <span className="reg-section-label">{invited ? "Accept your invite and invest" : "Choose your investment type"}</span>
 
             {!account && wallets.length > 1 && <div className="reg-wallet-pick" role="radiogroup" aria-label="Your wallet">
               {wallets.map(wallet => <button key={wallet.id} role="radio" aria-checked={selectedWallet?.id === wallet.id} className={selectedWallet?.id === wallet.id ? "active" : ""} onClick={() => setWalletId(wallet.id)}>
@@ -292,14 +291,9 @@ export default function RegistrationWizard({
                 </button>)}
             </div>
 
-            {account && !placementReady && isConfigured && <p className="reg-fee"><Loader2 className="spin" size={13}/> Preparing your registration…</p>}
+            {account && !placementReady && isConfigured && <p className="reg-fee"><Loader2 className="spin" size={13}/> Preparing your referral placement…</p>}
             {refPending && <p className="reg-fee warn">{refCheck.status === "invalid" ? "Fix the referrer address above to continue." : "Checking referrer…"}</p>}
-            {account && placementReady && !refPending && <p className={`reg-fee ${lowGas ? "warn" : ""}`}>
-              <Fuel size={13}/>
-              {joinFee !== null ? <>One confirmation · network fee ≈ {formatBnb(joinFee)} BNB</> : <>One confirmation · small network fee</>}
-              {gasBalance !== null && gasBalance !== undefined && <> · you have {formatBnb(gasBalance)} BNB</>}
-            </p>}
-            {lowGas && <p className="reg-fee-help">Not enough BNB for the fee yet.</p>}
+            {account && placementReady && !refPending && <p className="reg-fee"><Coins size={13}/> A USDT investment is required to activate membership.</p>}
             <p className="reg-hint center">You can switch between ROI and Compound later from your dashboard.</p>
           </div>
 
@@ -331,7 +325,7 @@ export default function RegistrationWizard({
             </ol>
           </div>}
         </>}
-        {!account && <p className="reg-fine">Joining is free apart from a small network gas fee.</p>}
+        {!account && <p className="reg-fine">Membership activates only when you create your first USDT position.</p>}
       </>}
     </div>
   </div>;

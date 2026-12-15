@@ -24,6 +24,7 @@ const salaryTiers = [
   { need: 10000, pay: 250 }, { need: 20000, pay: 500 }, { need: 50000, pay: 1250 },
   { need: 100000, pay: 2500 }, { need: 250000, pay: 6250 }
 ];
+const cumulativeSalaryPay = (rank) => salaryTiers.slice(0, rank).reduce((sum, tier) => sum + tier.pay, 0);
 
 const money = (value, digits = 2) => Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const short = (address) => address ? `${address.slice(0, 6)}…${address.slice(-4)}` : "";
@@ -221,7 +222,7 @@ export default function Dashboard(props) {
   const salaryClaimable = salaryRank ? Math.max(0, cyclesElapsed - salaryClaims) : 0;
   const nextSalaryAt = salaryRank && cyclesElapsed < 6 ? salaryStartedAt + (cyclesElapsed + 1) * SALARY_CYCLE : 0;
   const nextSalaryTier = salaryTiers[salaryRank];
-  const salaryPay = salaryRank ? salaryTiers[salaryRank - 1].pay : 0;
+  const salaryPay = salaryRank ? cumulativeSalaryPay(salaryRank) : 0;
   const salaryAvailable = salaryClaimable * salaryPay;
   const salaryCycleEarned = salaryClaims * salaryPay;
   const salaryCycleMaximum = salaryPay * 6;
@@ -370,7 +371,7 @@ export default function Dashboard(props) {
       <Progress value={(salaryClaims / 6) * 100}/>
     </> : <p className="db-muted">Reach <b>${salaryTiers[0].need.toLocaleString()}</b> balanced team volume to unlock a ${salaryTiers[0].pay} salary every 15 days for 6 cycles.</p>}
     {nextSalaryTier && <div className="db-next">
-      <div><span>Next: Rank {salaryRank + 1} · ${nextSalaryTier.pay}/cycle</span><b>${money(balanced, 0)} / ${nextSalaryTier.need.toLocaleString()}</b></div>
+      <div><span>Next: Rank {salaryRank + 1} · ${cumulativeSalaryPay(salaryRank + 1)}/cycle cumulative</span><b>${money(balanced, 0)} / ${nextSalaryTier.need.toLocaleString()}</b></div>
       <Progress value={(balanced / nextSalaryTier.need) * 100} tone="blue"/>
     </div>}
     <button className="db-btn gold full" disabled={busy || !account || salaryClaimable <= 0} onClick={() => transact("claimSalary")}>{salaryClaimable > 0 ? `Claim $${money(salaryClaimable * salaryPay, 0)} salary` : "No salary to claim yet"}</button>
@@ -543,7 +544,7 @@ export default function Dashboard(props) {
         const unlocked = balanced >= tier.need;
         const active = salaryRank === index + 1;
         return <article key={tier.need} className={`${unlocked ? "unlocked" : ""} ${active ? "active" : ""}`}>
-          <span>Rank {index + 1}{active && <em>Current</em>}</span><strong>${tier.pay}<small>/cycle</small></strong><b>${tier.need.toLocaleString()} business</b><small>A ${money(tier.need / 2, 0)} + B ${money(tier.need / 2, 0)} · every 15 days</small><Progress value={Math.min(100, balanced / tier.need * 100)} tone={unlocked ? "green" : "blue"}/>
+          <span>Rank {index + 1}{active && <em>Current</em>}</span><strong>${cumulativeSalaryPay(index + 1)}<small>/cycle total</small></strong><b>${tier.need.toLocaleString()} business</b><small>Includes ${index ? `Ranks 1–${index + 1}` : "Rank 1"} · this rank adds ${tier.pay}</small><Progress value={Math.min(100, balanced / tier.need * 100)} tone={unlocked ? "green" : "blue"}/>
         </article>;
       })}</div>
       <p className="db-fine">When a higher rank is reached, its six-payment cycle begins from the qualification time. Deposited business counts; compound profit does not add team business.</p>

@@ -9,7 +9,8 @@ Full-stack EVM implementation of the supplied Vantex Capital brochure: a Solidit
 - Registration supports `ROI` mode for claimable rewards or `Auto Compound` mode. The permissionless automation entry point processes an opted-in member at most once per Monday–Friday UTC day; an external keeper must submit that daily transaction.
 - Team deposits continue to propagate through the binary A/B organization for salary qualification.
 - Binary A/B registration with selectable 60/40 or 40/60 volume normalization.
-- Eight salary ranks at $1k/$2k/$5k/$10k/$20k/$50k/$100k/$250k business, paid $25/$50/$125/$250/$500/$1,250/$2,500/$6,250 every 15 days for six cycles.
+- Strict-side placement: an A selection follows only A slots at every depth, while B follows only B slots.
+- Eight cumulative salary ranks at $1k/$2k/$5k/$10k/$20k/$50k/$100k/$250k business. Each rank adds $25/$50/$125/$250/$500/$1,250/$2,500/$6,250 to the 15-day payment, so members receive every unlocked rank for six cycles.
 - New investment principal is transferred directly to the configured treasury. ROI, referral, salary, and returned-principal claims are paid only from the separately funded contract reward pool.
 
 ## BSC Testnet contracts
@@ -48,13 +49,27 @@ To upgrade the implementation while preserving proxy state, set `VANTEX_PROXY_AD
 ### Current BSC Mainnet contracts
 
 - Vantex UUPS proxy: `0x7deA6E17842011A71948B415f66d07bB5317331F`
-- Implementation: `0x9D01e2507d3C811d9d0A4bb52D6cC20837540E90`
+- Implementation: `0x6F2C5131f9B04a5E3eb2d31751FD28792CAB5bB3`
 - Payment token (USDT): `0x55d398326f99059fF775485246999027B3197955`
 - Treasury: `0x9eea22e760d5d01e3badf8dc764eff8175982570`
 - Owner: `0x8c660f7A2005b901E4b5fbfD487954FB368e1a7a`
 - Deployment block: `136358790`
 - Deployment transaction: `0xf26ecbf4dc6fd9c800079c6a07670789ae335f9dbf11ab69fce418285815dcd8`
 - Migration transaction: `0xc4a18ac5cdc7f277fabfb406f116a17c85f71eb09902e2c56dadf6e70a1779be`
+- Mandatory-investment upgrade transaction: `0x1fdeb58b3a7b963d94574de80185e7bd5cfbdb10ea2e24b3efa931658e0709da`
+- Free-registration disable transaction: `0x4b4a131584e437e27946b5370ae09814c84c51ffde1db15f2a9d929f86328148`
+- Unfunded-member deactivation transaction: `0x024c4cb4bb7195f0155eed05606c04a222a015315d7dc29151c9f054ed6c7975`
+- Cumulative-salary upgrade transaction: `0x171bb7b6ec0d753af1635cb2909d4e37058f8f13ed4286090b73f649e0a11bd9`
+- Strict-side placement upgrade transaction: `0x441a34c20b91edd0a4d62090905c9608c6773c137cc106476d33c75bbe60853c`
+- Fresh-tree implementation transaction: `0x66c56488b08a95db8e811764202cfdefb0cca6a6e0610e98c4799a463600ecf2`
+- Historical-member freeze and tree-reset transaction: `0x3ec3f421d2fedfd6e24dd4505ab15d44dec336371b6d7e14ec551b281e2c35af`
+- Legacy-import implementation transaction: `0x0fa2eb99324a894dcb6a374ef60384a28297143951f4fbc92f3182874ef5023a`
+- Fourteen-member 1,300 USDT no-transfer import: `0x89378e78769d909330f74d195db1155e4c9282579a24bdbc82e7225703f6aa7e`
+- Additional-import implementation transaction: `0x6fcbdf1eb56187634c3c975bb3a854d5235cbf5ef8733f6263f9b8da9503e80e`
+- Seven-member 2,264 USDT no-transfer import: `0xa5d197c4ea6c16476d0775709582af43b6a88d0ca115f7aced82f6d83dec3044`
+- Recorded total deposited after both imports: `4,675 USDT`
+- Sponsor-root reactivation implementation transaction: `0xcdcb304d1424fd59094e5f10f98d3c67af36d3ef9d92893c0b0a5ce1b011fbcc`
+- Sponsor-root reactivation transaction: `0x2bbf8c63d507521d427b80f1f71f0c87eaec3696d1ea15dd4d8d4460e04bb68a`
 
 Mainnet deployment is intentionally fail-closed: it will not create a mock token, it reads the real payment token's decimals on-chain, validates the UUPS implementation, requires an explicit owner address, and requires a one-time confirmation phrase.
 

@@ -20,7 +20,7 @@ describe("VantexCapital", function () {
   async function fixture() {
     const [owner, alice, bob, carol] = await ethers.getSigners();
     const token = await ethers.deployContract("MockUSDT");
-    const VantexCapital = await ethers.getContractFactory("VantexCapital");
+    const VantexCapital = await ethers.getContractFactory("VantexCapitalHarness");
     const vantex = await upgrades.deployProxy(
       VantexCapital,
       [await token.getAddress(), 6, owner.address, TREASURY],
@@ -59,39 +59,6 @@ describe("VantexCapital", function () {
     expect(await token.balanceOf(TREASURY)).to.equal(treasuryBefore + usdt(100));
     expect(await token.balanceOf(owner.address)).to.equal(ownerBefore - usdt(100));
     expect(await vantex.treasury()).to.equal(ethers.getAddress(TREASURY));
-  });
-
-  it("imports the six legacy ROI entries once without collecting USDT", async function () {
-    const { owner, token, vantex } = await fixture();
-    const signers = await ethers.getSigners();
-    const accounts = signers.slice(4, 10).map(signer => signer.address);
-    const amounts = [101, 10, 250, 250, 200, 50];
-    const plans = [1, 0, 1, 1, 1, 0];
-    const entries = [
-      [accounts[0], owner.address, owner.address, 0, usdt(amounts[0]), plans[0]],
-      [accounts[1], accounts[0], accounts[0], 0, usdt(amounts[1]), plans[1]],
-      [accounts[2], accounts[1], accounts[1], 0, usdt(amounts[2]), plans[2]],
-      [accounts[3], accounts[2], accounts[2], 0, usdt(amounts[3]), plans[3]],
-      [accounts[4], accounts[2], accounts[2], 1, usdt(amounts[4]), plans[4]],
-      [accounts[5], accounts[2], accounts[3], 0, usdt(amounts[5]), plans[5]]
-    ];
-    const treasuryBefore = await token.balanceOf(TREASURY);
-    await expect(vantex.migrateRoiEntries(entries)).to.emit(vantex, "RoiPositionMigrated");
-
-    expect(await vantex.migrationCompleted()).to.equal(true);
-    expect(await token.balanceOf(TREASURY)).to.equal(treasuryBefore);
-    expect(await vantex.totalDeposited()).to.equal(usdt(861));
-    for (let i = 0; i < accounts.length; i += 1) {
-      const member = await vantex.members(accounts[i]);
-      const [position] = await vantex.positionsOf(accounts[i]);
-      expect(member.registered).to.equal(true);
-      expect(member.personalBusiness).to.equal(usdt(amounts[i]));
-      expect(position.principal).to.equal(usdt(amounts[i]));
-      expect(position.plan).to.equal(plans[i]);
-    }
-    expect(await vantex.sponsorOf(accounts[5])).to.equal(accounts[2]);
-    expect((await vantex.members(accounts[5])).referrer).to.equal(accounts[3]);
-    await expect(vantex.migrateRoiEntries(entries)).to.be.revertedWithCustomError(vantex, "MigrationAlreadyCompleted");
   });
 
   it("allows only the owner to upgrade while preserving registrations and positions", async function () {
@@ -153,6 +120,78 @@ describe("VantexCapital", function () {
     expect((await vantex.members(alice.address)).registered).to.equal(true);
     expect(await vantex.positionsOf(alice.address)).to.have.length(1);
     expect(await token.allowance(alice.address, await vantex.getAddress())).to.equal(0);
+  });
+
+  it("disables free registration and atomically registers with an ERC-20 allowance", async function () {
+    const { owner, alice, vantex } = await fixture();
+    await expect(vantex.disableFreeRegistration()).to.emit(vantex, "FreeRegistrationDisabled");
+
+    await expect(vantex.connect(alice).register(owner.address, 0, 0))
+      .to.be.revertedWithCustomError(vantex, "InvestmentRequired");
+    await expect(vantex.connect(alice).registerWithMode(owner.address, 0, 0, 0))
+      .to.be.revertedWithCustomError(vantex, "InvestmentRequired");
+    await expect(vantex.connect(alice).registerWithSponsor(owner.address, owner.address, 0, 0, 0))
+      .to.be.revertedWithCustomError(vantex, "InvestmentRequired");
+
+    await expect(vantex.connect(alice).registerAndInvestWithSponsorAllowance(
+      owner.address, owner.address, 0, 0, 0, usdt(100), 0
+    )).to.emit(vantex, "Registered").and.to.emit(vantex, "Invested");
+    expect((await vantex.members(alice.address)).registered).to.equal(true);
+    expect(await vantex.positionsOf(alice.address)).to.have.length(1);
+  });
+
+  it("imports a sponsor-only root and fresh legacy positions without moving USDT", async function () {
+    const { owner, alice, bob, carol, token, vantex } = await fixture();
+    const dave = ethers.Wallet.createRandom();
+    await vantex.prepareLegacyImport(alice.address, [bob.address, carol.address], usdt(101));
+    const treasuryBefore = await token.balanceOf(TREASURY);
+    const entries = [
+      [bob.address, alice.address, 0, usdt(50), 0],
+      [carol.address, bob.address, 0, usdt(250), 1]
+    ];
+
+    await expect(vantex.importLegacyTree(alice.address, entries))
+      .to.emit(vantex, "LegacyTreeImported").withArgs(alice.address, 2, usdt(300));
+    expect(await token.balanceOf(TREASURY)).to.equal(treasuryBefore);
+    expect(await vantex.directLeg(owner.address, 0)).to.equal(alice.address);
+    expect(await vantex.directLeg(alice.address, 0)).to.equal(bob.address);
+    expect(await vantex.directLeg(bob.address, 0)).to.equal(carol.address);
+    expect((await vantex.members(alice.address)).registered).to.equal(true);
+    expect(await vantex.deactivated(alice.address)).to.equal(true);
+    expect(await vantex.positionsOf(bob.address)).to.have.length(1);
+    expect(await vantex.positionsOf(carol.address)).to.have.length(1);
+    expect(await vantex.totalDeposited()).to.equal(usdt(300));
+    await expect(vantex.connect(alice).invest(usdt(1), 0)).to.be.revertedWithCustomError(vantex, "InvalidReferrer");
+    await expect(vantex.connect(alice).claimRoi()).to.be.revertedWithCustomError(vantex, "MemberDeactivated");
+    await expect(vantex.importLegacyTree(alice.address, entries))
+      .to.be.revertedWithCustomError(vantex, "LegacyImportAlreadyCompleted");
+
+    await vantex.prepareAdditionalLegacyImport([dave.address]);
+    const additionalEntries = [[dave.address, carol.address, 1, usdt(501), 2]];
+    await expect(vantex.importAdditionalLegacyTree(additionalEntries))
+      .to.emit(vantex, "LegacyTreeImported").withArgs(carol.address, 1, usdt(501));
+    expect(await vantex.directLeg(carol.address, 1)).to.equal(dave.address);
+    expect(await vantex.deactivated(dave.address)).to.equal(false);
+    expect((await vantex.positionsOf(dave.address))[0].principal).to.equal(usdt(501));
+    expect(await vantex.totalDeposited()).to.equal(usdt(801));
+    await expect(vantex.importAdditionalLegacyTree(additionalEntries))
+      .to.be.revertedWithCustomError(vantex, "AdditionalLegacyImportAlreadyCompleted");
+  });
+
+  it("reactivates only the preserved legacy sponsor root once", async function () {
+    const { bob, vantex } = await fixture();
+    const sponsorRoot = "0xC871903f0dEc36868a544ec846C0982c66094EaE";
+    await vantex.prepareLegacyImport(sponsorRoot, [bob.address], usdt(101));
+    await vantex.importLegacyTree(sponsorRoot, [[bob.address, sponsorRoot, 0, usdt(50), 0]]);
+
+    expect(await vantex.deactivated(sponsorRoot)).to.equal(true);
+    await expect(vantex.reactivateLegacySponsorRoot())
+      .to.emit(vantex, "MemberReactivated").withArgs(sponsorRoot);
+    expect(await vantex.deactivated(sponsorRoot)).to.equal(false);
+    expect((await vantex.members(sponsorRoot)).registered).to.equal(true);
+    expect((await vantex.members(sponsorRoot)).personalBusiness).to.equal(usdt(101));
+    await expect(vantex.reactivateLegacySponsorRoot())
+      .to.be.revertedWithCustomError(vantex, "LegacySponsorRootAlreadyReactivated");
   });
 
   it("enforces all four package ranges with doubled ROI and capital-return rates", async function () {
@@ -316,6 +355,9 @@ describe("VantexCapital", function () {
     expect(await vantex.SALARY_RANKS()).to.equal(8);
     for (let rank = 1; rank <= tiers.length; rank += 1) {
       expect(await vantex.salaryTier(rank)).to.deep.equal(tiers[rank - 1]);
+      expect(await vantex.cumulativeSalaryAmount(rank)).to.equal(
+        tiers.slice(0, rank).reduce((sum, tier) => sum + tier[1], 0n)
+      );
     }
     await expect(vantex.salaryTier(0)).to.be.revertedWithCustomError(vantex, "InvalidAmount");
     await expect(vantex.salaryTier(9)).to.be.revertedWithCustomError(vantex, "InvalidAmount");
@@ -335,7 +377,24 @@ describe("VantexCapital", function () {
     await time.increase(15 * DAY);
     const before = await token.balanceOf(owner.address);
     await vantex.claimSalary();
-    expect(await token.balanceOf(owner.address)).to.equal(before + usdt(6250));
+    expect(await token.balanceOf(owner.address)).to.equal(before + usdt(10_950));
+  });
+
+  it("pays every unlocked salary rank cumulatively", async function () {
+    const { owner, alice, bob, token, vantex } = await fixture();
+    await token.mint(alice.address, usdt(1500));
+    await token.mint(bob.address, usdt(1500));
+    await vantex.connect(alice).register(owner.address, 0, 0);
+    await vantex.connect(bob).register(owner.address, 1, 0);
+    await vantex.connect(alice).invest(usdt(2500), 3);
+    await vantex.connect(bob).invest(usdt(2500), 3);
+
+    expect((await vantex.members(owner.address)).salaryRank).to.equal(3);
+    expect(await vantex.cumulativeSalaryAmount(3)).to.equal(200);
+    await time.increase(15 * DAY);
+    const before = await token.balanceOf(owner.address);
+    await vantex.claimSalary();
+    expect(await token.balanceOf(owner.address)).to.equal(before + usdt(200));
   });
 
   it("uses indirect team business for salary qualification", async function () {
@@ -402,7 +461,7 @@ describe("VantexCapital", function () {
     const { owner, alice, bob, carol, vantex } = await fixture();
     await vantex.connect(alice).register(owner.address, 0, 0);
     await vantex.connect(bob).register(owner.address, 1, 0);
-    await vantex.connect(carol).registerWithSponsor(owner.address, bob.address, 0, 1, 0);
+    await vantex.connect(carol).registerWithSponsor(owner.address, bob.address, 1, 1, 0);
 
     // One person supplies A's $50; two people collectively supply B's $50.
     await vantex.connect(alice).invest(usdt(50), 0);
@@ -470,6 +529,25 @@ describe("VantexCapital", function () {
     expect(await vantex.directReferralCount(alice.address)).to.equal(0);
     expect(await vantex.directReferralsOf(owner.address, 2, 10)).to.deep.equal([carol.address]);
     expect(await vantex.directReferralsOf(owner.address, 5, 10)).to.deep.equal([]);
+  });
+
+  it("enforces A-only and B-only sponsor placement paths", async function () {
+    const { owner, alice, bob, carol, vantex } = await fixture();
+    const [, , , , dave] = await ethers.getSigners();
+    await vantex.connect(alice).register(owner.address, 0, 0);
+    await vantex.connect(bob).register(owner.address, 1, 0);
+
+    // Alice is on the owner's A chain, so placing an owner-sponsored member in Alice's B slot
+    // would create A -> B and must be rejected.
+    await expect(vantex.connect(carol).registerWithSponsor(owner.address, alice.address, 1, 0, 0))
+      .to.be.revertedWithCustomError(vantex, "StrictSideMismatch");
+    await vantex.connect(carol).registerWithSponsor(owner.address, alice.address, 0, 0, 0);
+
+    // The next owner-sponsored A member must continue Alice -> Carol -> A.
+    await expect(vantex.connect(dave).registerWithSponsor(owner.address, alice.address, 1, 0, 0))
+      .to.be.revertedWithCustomError(vantex, "StrictSideMismatch");
+    await expect(vantex.connect(dave).registerWithSponsor(owner.address, carol.address, 0, 0, 0))
+      .to.emit(vantex, "Registered").withArgs(dave.address, carol.address, 0, 0);
   });
 
   it("pays spillover ROI-on-ROI to the inviting sponsor, not the placement parent", async function () {

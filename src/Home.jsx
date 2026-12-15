@@ -15,6 +15,7 @@ const salaryTiers = [
   [1000, 25], [2000, 50], [5000, 125], [10000, 250],
   [20000, 500], [50000, 1250], [100000, 2500], [250000, 6250]
 ];
+const cumulativeSalaryPay = (rank) => salaryTiers.slice(0, rank).reduce((sum, [, pay]) => sum + pay, 0);
 
 export default function Home({
   account, connect, data, plans, compoundPlans = [], levels, selectedPlan, selectPlan, amount, changeAmount, projected,
@@ -220,7 +221,8 @@ export default function Home({
         <div className="hp-head"><div><span className="hp-eyebrow">Business salary</span><h2>Milestones that pay</h2></div><p>Reach a balanced-business milestone to unlock a salary paid every 15 days for six cycles.</p></div>
         <div className="hp-salary">{salaryTiers.map(([business, salary], index) => <article key={business}>
           <span><Crown size={14}/> Rank {index + 1}</span>
-          <strong>${salary}</strong><small>every 15 days × 6</small>
+          <strong>${cumulativeSalaryPay(index + 1)}</strong><small>cumulative every 15 days × 6</small>
+          <small>Rank {index + 1} adds ${salary}</small>
           <p>${business.toLocaleString()} balanced business</p>
         </article>)}</div>
       </section>

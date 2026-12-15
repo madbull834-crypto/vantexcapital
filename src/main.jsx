@@ -40,6 +40,9 @@ const VANTEX_ABI = [
   "event Invested(address indexed member,uint256 indexed positionId,uint256 amount,uint8 plan,uint16 dailyRateBps,uint40 endsAt)",
   "event RoiClaimed(address indexed member,uint256 amount)",
   "error AlreadyRegistered()",
+  "error InvestmentRequired()",
+  "error MemberDeactivated()",
+  "error StrictSideMismatch()",
   "error InvalidAmount()",
   "error InvalidReferrer()",
   "error InvalidSponsor()",
@@ -48,8 +51,8 @@ const VANTEX_ABI = [
   "function sponsorOf(address) view returns (address)",
   "function directReferralCount(address) view returns (uint256)",
   "function directReferralsOf(address account,uint256 offset,uint256 limit) view returns (address[])",
-  "function registerWithSponsor(address sponsor,address referrer,uint8 leg,uint8 split,uint8 mode)",
   "function registerAndInvestWithSponsor(address sponsor,address referrer,uint8 leg,uint8 split,uint8 mode,uint256 amount,uint8 plan,(uint256 deadline,uint8 v,bytes32 r,bytes32 s) permit)",
+  "function registerAndInvestWithSponsorAllowance(address sponsor,address referrer,uint8 leg,uint8 split,uint8 mode,uint256 amount,uint8 plan)",
   "error LegOccupied()",
   "error Paused()",
   "error TooManyPositions()",
@@ -67,12 +70,8 @@ const VANTEX_ABI = [
   "function balancedBusiness(address) view returns (uint256)",
   "function roiLevelQualification(address) view returns (uint256 organizationA,uint256 organizationB,uint8 level)",
   "function positionsOf(address) view returns (tuple(uint128 principal,uint128 claimed,uint40 startedAt,uint40 endsAt,uint16 dailyRateBps,uint8 plan)[])",
-  "function register(address referrer,uint8 leg,uint8 split)",
-  "function registerWithMode(address referrer,uint8 leg,uint8 split,uint8 mode)",
   "function invest(uint256 amount,uint8 plan)",
   "function investWithPermit(uint256 amount,uint8 plan,uint256 deadline,uint8 v,bytes32 r,bytes32 s)",
-  "function registerAndInvestWithPermit(address referrer,uint8 leg,uint8 split,uint256 amount,uint8 plan,uint256 deadline,uint8 v,bytes32 r,bytes32 s)",
-  "function registerAndInvestWithPermitAndMode(address referrer,uint8 leg,uint8 split,uint8 mode,uint256 amount,uint8 plan,uint256 deadline,uint8 v,bytes32 r,bytes32 s)",
   "function claimRoi()",
   "function claimSalary()",
   "function setRewardMode(uint8 mode)"
@@ -111,6 +110,9 @@ const friendlyError = (error) => {
   if (revertName === "InvalidReferrer") return "No valid sponsor placement was found. Refresh and try registration again.";
   if (revertName === "LegOccupied") return "That sponsor placement was just taken. Click register again to select another open placement.";
   if (revertName === "AlreadyRegistered") return "This wallet is already registered. Refreshing your account data should unlock investing.";
+  if (revertName === "InvestmentRequired") return "Registration now requires an investment. Choose a package and create your first position.";
+  if (revertName === "MemberDeactivated") return "This unfunded legacy membership has been deactivated.";
+  if (revertName === "StrictSideMismatch") return "That placement crossed organizations. Refresh to select the next opening on the same A or B chain.";
   if (revertName === "InvalidAmount") return "The amount does not match the selected package range.";
   if (revertName === "Paused") return "Transactions are temporarily paused by the contract owner.";
   if (revertName === "TooManyPositions") return "This wallet has reached the maximum number of positions.";
@@ -174,18 +176,31 @@ function App() {
     throw new Error("No open sponsor placement is currently available.");
   };
 
+  // Strict organization placement: A follows only A children; B follows only B children.
+  // Inactive legacy nodes may remain in the structural chain, but cannot receive a new member.
+  const findStrictSidePlacement = async (reader, sponsor, side) => {
+    let cursor = sponsor;
+    const visited = new Set();
+    while (cursor !== ZERO && visited.size < 512) {
+      const key = cursor.toLowerCase();
+      if (visited.has(key)) break;
+      visited.add(key);
+      const [member, child] = await Promise.all([reader.members(cursor), reader.directLeg(cursor, side)]);
+      if (child === ZERO) {
+        if (member.registered) return { referrer: cursor, leg: side };
+        throw new Error(`The selected Organization ${side === 0 ? "A" : "B"} chain ends at an inactive legacy account. Choose another active sponsor.`);
+      }
+      cursor = child;
+    }
+    throw new Error(`No open placement is available on this Organization ${side === 0 ? "A" : "B"} chain.`);
+  };
+
   const selectRegistrationPlacement = async (reader) => {
     const { ref: inviteRef, leg: inviteLeg } = inviterRef.current;
     if (inviteRef) {
-      const [sponsor, legA, legB] = await Promise.all([
-        reader.members(inviteRef), reader.directLeg(inviteRef, 0), reader.directLeg(inviteRef, 1)
-      ]);
+      const sponsor = await reader.members(inviteRef);
       if (!sponsor.registered) throw new Error("This invite link doesn't belong to an active member. Ask your sponsor to check their link.");
-      const preferredOccupant = inviteLeg === 0 ? legA : legB;
-      if (preferredOccupant === ZERO) return { referrer: inviteRef, leg: inviteLeg };
-      // Keep spillover inside the organization selected during registration. Once the sponsor's
-      // direct A/B spot is filled, search below that branch instead of crossing to the other side.
-      return findOpenPlacement(reader, preferredOccupant);
+      return findStrictSidePlacement(reader, inviteRef, inviteLeg);
     }
     if (ethers.isAddress(referrer) && referrer !== ZERO) {
       const [sponsor, occupant] = await Promise.all([reader.members(referrer), reader.directLeg(referrer, leg)]);
@@ -263,50 +278,17 @@ function App() {
   }, []);
   const closeRegistration = useCallback(() => setRegistrationOpen(false), []);
 
-  // `mode` lets the ROI / Compound join buttons register with the plan that was just tapped.
+  // Free registration is disabled. The setup flow now continues to the atomic invest-and-register action.
   const registerMember = async (session, mode) => {
     const joinMode = mode ?? registrationMode;
-    const activeProvider = session?.provider || provider;
     const activeAccount = session?.account || account;
     if (!activeAccount) return connectAndRegister(undefined, joinMode);
-    if (!isConfigured) return;
-    setBusy(true); setRegistrationError(""); setRegistrationTx("");
-    try {
-      const signer = await activeProvider.getSigner();
-      const contract = new ethers.Contract(CONTRACT_ADDRESS, VANTEX_ABI, signer);
-      // No gas yet: show funding instructions and resume automatically once BNB arrives.
-      if ((await activeProvider.getBalance(activeAccount)) === 0n) { setRegistrationStage("gas"); return; }
-      // If someone takes the chosen slot first, pick the next open one and retry automatically.
-      for (let attempt = 0; ; attempt++) {
-        setRegistrationStage("placing");
-        const placement = await selectRegistrationPlacement(contract);
-        setReferrer(placement.referrer); setLeg(placement.leg);
-        try {
-          await registerCall(contract, placement, joinMode, true);
-          setRegistrationStage("wallet");
-          const tx = await registerCall(contract, placement, joinMode);
-          setRegistrationTx(tx.hash);
-          setRegistrationStage("mining");
-          await tx.wait();
-          break;
-        } catch (error) {
-          if (error?.code === "ACTION_REJECTED") throw error;
-          const revertName = error?.revert?.name;
-          const nowRegistered = await contract.members(activeAccount).then(member => member.registered).catch(() => false);
-          if (revertName === "AlreadyRegistered" || nowRegistered) break;
-          const placementTaken = revertName === "LegOccupied" || revertName === "InvalidReferrer" || (error?.code === "CALL_EXCEPTION" && error?.receipt);
-          if (placementTaken && attempt < 2) continue;
-          throw error;
-        }
-      }
-      storage.clear();
-      if (QUERY_REFERRER) window.history.replaceState(null, "", `${window.location.pathname}${window.location.hash}`);
-      setRegistrationStage("done");
-      await load(activeProvider, activeAccount);
-    } catch (error) {
-      setRegistrationStage("error");
-      setRegistrationError(friendlyError(error));
-    } finally { setBusy(false); }
+    setRegistrationMode(joinMode);
+    setRegistrationOpen(false);
+    setRegistrationStage("idle");
+    window.location.hash = "/dashboard";
+    setRoute("dashboard");
+    setTimeout(() => document.getElementById("new-position")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
   };
 
   // True once the live contract is confirmed to have the sponsor upgrade.
@@ -315,18 +297,6 @@ function App() {
     if (sponsorSupport.current) return true;
     try { await reader.directReferralCount(ZERO); sponsorSupport.current = true; return true; } catch { return false; }
   };
-  // Registers crediting the inviter as sponsor when the contract supports it; otherwise uses the original function.
-  const registerCall = async (contract, placement, mode, estimateOnly = false) => {
-    const withSponsor = await supportsSponsor(contract);
-    const fn = withSponsor ? contract.registerWithSponsor : contract.registerWithMode;
-    // The deployed ABI retains this legacy argument for proxy compatibility; qualification is
-    // always 50:50 and the value has no effect.
-    const args = withSponsor
-      ? [inviterRef.current.ref || ZERO, placement.referrer, placement.leg, 0, mode]
-      : [placement.referrer, placement.leg, 0, mode];
-    return estimateOnly ? fn.estimateGas(...args) : fn(...args);
-  };
-
   // Read-only contract access that also works before a wallet is connected.
   const readContract = () => new ethers.Contract(CONTRACT_ADDRESS, VANTEX_ABI, provider || new ethers.JsonRpcProvider(BSC_RPC));
 
@@ -572,25 +542,6 @@ function App() {
     try { await walletProvider?.request({ method: "wallet_requestPermissions", params: [{ eth_accounts: {} }] }); } catch {}
   };
 
-  // Show the real network fee before anyone clicks Join.
-  useEffect(() => {
-    setJoinFee(null);
-    if (!registrationOpen || !provider || !account || !placementReady || placementError || data.member?.registered || !isConfigured) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const contract = new ethers.Contract(CONTRACT_ADDRESS, VANTEX_ABI, await provider.getSigner());
-        const [gas, fees] = await Promise.all([
-          registerCall(contract, { referrer, leg }, registrationMode, true),
-          provider.getFeeData()
-        ]);
-        const price = fees.gasPrice || fees.maxFeePerGas || 0n;
-        if (!cancelled) setJoinFee(gas * price);
-      } catch {}
-    })();
-    return () => { cancelled = true; };
-  }, [registrationOpen, provider, account, placementReady, placementError, referrer, leg, registrationMode, data.member]);
-
   const connect = async (chosen) => {
     const list = walletsRef.current;
     const eth = chosen?.request ? chosen : walletProvider || (list.length === 1 ? list[0].provider : null);
@@ -696,20 +647,20 @@ function App() {
           const [tokenName, nonce, network] = await Promise.all([token.name(), token.nonces(account), provider.getNetwork()]);
           permitDetails = { tokenName, nonce, network };
         } catch {
-          let placement = { referrer, leg };
-          if (!currentMember.registered) {
-            placement = await selectRegistrationPlacement(contract);
-            setNotice("Registration confirmation required…");
-            const registration = await registerCall(contract, placement, registrationMode);
-            await registration.wait();
-          }
           const allowance = await token.allowance(account, CONTRACT_ADDRESS);
           if (allowance < value) {
             setNotice("Token approval confirmation required…");
             const approval = await token.approve(CONTRACT_ADDRESS, value);
             await approval.wait();
           }
-          tx = await contract.invest(value, selectedPlan);
+          if (currentMember.registered) tx = await contract.invest(value, selectedPlan);
+          else {
+            const placement = await selectRegistrationPlacement(contract);
+            setReferrer(placement.referrer); setLeg(placement.leg);
+            tx = await contract.registerAndInvestWithSponsorAllowance(
+              inviterRef.current.ref || ZERO, placement.referrer, placement.leg, 0, registrationMode, value, selectedPlan
+            );
+          }
         }
         if (tx) {
           setNotice("Position transaction submitted. Waiting for confirmation…");
@@ -737,9 +688,9 @@ function App() {
           const placement = await selectRegistrationPlacement(contract);
           setReferrer(placement.referrer);
           setLeg(placement.leg);
-          tx = await supportsSponsor(contract)
-            ? await contract.registerAndInvestWithSponsor(inviterRef.current.ref || ZERO, placement.referrer, placement.leg, 0, registrationMode, value, selectedPlan, { deadline, v, r, s })
-            : await contract.registerAndInvestWithPermitAndMode(placement.referrer, placement.leg, 0, registrationMode, value, selectedPlan, deadline, v, r, s);
+          tx = await contract.registerAndInvestWithSponsor(
+            inviterRef.current.ref || ZERO, placement.referrer, placement.leg, 0, registrationMode, value, selectedPlan, { deadline, v, r, s }
+          );
         }
       } else if (kind === "setRewardMode") {
         tx = await contract.setRewardMode(arg);

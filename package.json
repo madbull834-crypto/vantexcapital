@@ -10,7 +10,13 @@
     "deploy:mainnet": "hardhat run scripts/deploy.js --network bscMainnet",
     "upgrade:testnet": "hardhat run scripts/upgrade.js --network bscTestnet",
     "upgrade:mainnet": "hardhat run scripts/upgrade.js --network bscMainnet",
+    "validate-upgrade:mainnet": "hardhat run scripts/validate-upgrade.js --network bscMainnet",
     "migrate:mainnet": "hardhat run scripts/migrate-entries.js --network bscMainnet",
+    "deactivate-unfunded:mainnet": "hardhat run scripts/deactivate-unfunded.js --network bscMainnet",
+    "reset-tree:mainnet": "hardhat run scripts/freeze-and-reset-tree.js --network bscMainnet",
+    "import-legacy-tree:mainnet": "hardhat run scripts/import-legacy-tree.js --network bscMainnet",
+    "import-additional-legacy-tree:mainnet": "hardhat run scripts/import-additional-legacy-tree.js --network bscMainnet",
+    "reactivate-legacy-sponsor-root:mainnet": "hardhat run scripts/reactivate-legacy-sponsor-root.js --network bscMainnet",
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview": "vite preview"

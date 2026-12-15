@@ -20,9 +20,11 @@ subtask(TASK_COMPILE_SOLIDITY_GET_SOLC_BUILD).setAction(async ({ solcVersion }, 
 module.exports = {
   solidity: {
     version: "0.8.24",
-    settings: { optimizer: { enabled: true, runs: 200 } }
+    // Favor deployable bytecode size; the implementation is close to the EIP-170 limit.
+    settings: { optimizer: { enabled: true, runs: 1 } }
   },
   networks: {
+    hardhat: { allowUnlimitedContractSize: true },
     bscTestnet: {
       url: process.env.BSC_TESTNET_RPC_URL || "https://data-seed-prebsc-1-s1.bnbchain.org:8545",
       chainId: 97,

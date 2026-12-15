@@ -22,6 +22,7 @@ import {ReentrancyGuardUpgradeable} from "@openzeppelin/contracts-upgradeable/ut
 contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgradeable, UUPSUpgradeable {
     using SafeERC20 for IERC20;
 
+    address private constant LEGACY_SPONSOR_ROOT = 0xC871903f0dEc36868a544ec846C0982c66094EaE;
     uint16 private constant BPS = 10_000;
     uint16 private constant MAX_PAYOUT_BPS = 20_000;
     uint16 private constant MAX_POSITIONS = 300;
@@ -57,11 +58,9 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         bytes32 s;
     }
 
-    /// @notice One legacy ROI entry recorded by the owner without collecting payment tokens.
-    struct RoiMigrationEntry {
+    struct LegacyImportEntry {
         address account;
         address sponsor;
-        address referrer;
         Leg leg;
         uint256 amount;
         Plan plan;
@@ -156,6 +155,17 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     address public treasury;
     bool public migrationCompleted;
 
+    /// @notice Once enabled, the legacy registration-only entry points can never be used again.
+    /// @dev Appended for UUPS storage compatibility.
+    bool public freeRegistrationDisabled;
+    /// @notice Permanently blocks unfunded legacy members after owner deactivation.
+    mapping(address => bool) public deactivated;
+    /// @notice Prevents the historical placement tree from being reset more than once.
+    bool public treeResetCompleted;
+    bool public legacyImportCompleted;
+    bool public additionalLegacyImportCompleted;
+    bool public legacySponsorRootReactivated;
+
     error Paused();
     error InvalidAmount();
     error InvalidReferrer();
@@ -166,11 +176,14 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     error BelowMinimumClaim(uint256 minimum);
     error Insolvent();
     error TransferRestricted();
-    error AutoCompoundDisabled();
-    error OutsideEarningDay();
-    error AlreadyProcessed();
     error InvalidSponsor();
-    error MigrationAlreadyCompleted();
+    error InvestmentRequired();
+    error FundedMember();
+    error MemberDeactivated();
+    error StrictSideMismatch();
+    error LegacyImportAlreadyCompleted();
+    error AdditionalLegacyImportAlreadyCompleted();
+    error LegacySponsorRootAlreadyReactivated();
 
     event Registered(address indexed member, address indexed referrer, Leg leg, Split split);
     event Invested(address indexed member, uint256 indexed positionId, uint256 amount, Plan plan, uint16 dailyRateBps, uint40 endsAt);
@@ -184,7 +197,8 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     event Sponsored(address indexed member, address indexed sponsor);
     event RewardModeSet(address indexed member, RewardMode mode);
     event TreasurySet(address indexed treasury);
-    event RoiPositionMigrated(address indexed member, uint256 indexed positionId, uint256 amount, Plan plan);
+    event LegacyTreeImported(address indexed sponsorRoot, uint256 members, uint256 principal);
+    event MemberReactivated(address indexed member);
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -213,34 +227,60 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         _setTreasury(treasury_);
     }
 
-    /// @notice One-time import of legacy members and fully earning ROI positions. No payment token
-    ///         is collected and no amount is sent to the treasury, so rewards must be funded separately.
-    /// @dev Entries must be ordered with each referrer before its children.
-    function migrateRoiEntries(RoiMigrationEntry[] calldata entries) external onlyOwner nonReentrant whenNotPaused {
-        if (migrationCompleted) revert MigrationAlreadyCompleted();
-        if (entries.length == 0) revert InvalidAmount();
-        migrationCompleted = true;
-        for (uint256 i; i < entries.length; ++i) {
-            RoiMigrationEntry calldata entry = entries[i];
-            if (entry.plan >= Plan.Starter) revert InvalidAmount();
-            _register(entry.account, entry.sponsor, entry.referrer, entry.leg, Split.A60B40, RewardMode.ROI);
-            (uint16 rate, uint32 earningDuration) = planTerms(entry.amount, entry.plan);
-            _createPosition(entry.account, entry.amount, entry.plan, rate, earningDuration);
-            emit RoiPositionMigrated(entry.account, _positions[entry.account].length - 1, entry.amount, entry.plan);
-        }
-    }
-
     modifier whenNotPaused() {
         if (paused) revert Paused();
         _;
     }
 
-    function register(address referrer, Leg leg, Split split) external whenNotPaused {
-        _register(msg.sender, referrer, referrer, leg, split, RewardMode.ROI);
+    /// @notice One-time owner import after the historical tree reset. No payment tokens are moved.
+    /// @dev The sponsor root keeps its historical position frozen; imported accounts start only
+    ///      with the positions specified here.
+    function importLegacyTree(address sponsorRoot, LegacyImportEntry[] calldata entries) external onlyOwner nonReentrant {
+        if (!treeResetCompleted) revert InvalidReferrer();
+        if (legacyImportCompleted) revert LegacyImportAlreadyCompleted();
+        address root = owner();
+        if (directLeg[root][Leg.A] != address(0) || directLeg[root][Leg.B] != address(0)) revert LegOccupied();
+        if (!deactivated[sponsorRoot] || members[sponsorRoot].registered) revert InvalidSponsor();
+        legacyImportCompleted = true;
+
+        Member storage sponsorMember = members[sponsorRoot];
+        sponsorMember.referrer = root;
+        sponsorMember.legABusiness = 0;
+        sponsorMember.legBBusiness = 0;
+        sponsorMember.salaryStartedAt = 0;
+        sponsorMember.salaryRank = 0;
+        sponsorMember.salaryClaims = 0;
+        sponsorMember.registered = true;
+        directLeg[sponsorRoot][Leg.A] = address(0);
+        directLeg[sponsorRoot][Leg.B] = address(0);
+        delete _directReferrals[sponsorRoot];
+        sponsorOf[sponsorRoot] = root;
+        rewardMode[sponsorRoot] = RewardMode.ROI;
+        directLeg[root][Leg.A] = sponsorRoot;
+        _directReferrals[root].push(sponsorRoot);
+        emit Registered(sponsorRoot, root, Leg.A, Split.A60B40);
+        emit Sponsored(sponsorRoot, root);
+
+        uint256 principal = _importLegacyEntries(entries);
+        emit LegacyTreeImported(sponsorRoot, entries.length, principal);
     }
 
-    function registerWithMode(address referrer, Leg leg, Split split, RewardMode mode) external whenNotPaused {
-        _register(msg.sender, referrer, referrer, leg, split, mode);
+    /// @notice One-time continuation of the owner-approved legacy tree import. No payment tokens move.
+    function importAdditionalLegacyTree(LegacyImportEntry[] calldata entries) external onlyOwner nonReentrant {
+        if (!legacyImportCompleted) revert InvalidReferrer();
+        if (additionalLegacyImportCompleted) revert AdditionalLegacyImportAlreadyCompleted();
+        additionalLegacyImportCompleted = true;
+        uint256 principal = _importLegacyEntries(entries);
+        emit LegacyTreeImported(entries.length == 0 ? address(0) : entries[0].sponsor, entries.length, principal);
+    }
+
+    /// @notice One-time reactivation of the preserved historical sponsor root.
+    function reactivateLegacySponsorRoot() external onlyOwner {
+        if (legacySponsorRootReactivated) revert LegacySponsorRootAlreadyReactivated();
+        if (!members[LEGACY_SPONSOR_ROOT].registered || !deactivated[LEGACY_SPONSOR_ROOT]) revert InvalidSponsor();
+        legacySponsorRootReactivated = true;
+        deactivated[LEGACY_SPONSOR_ROOT] = false;
+        emit MemberReactivated(LEGACY_SPONSOR_ROOT);
     }
 
     function invest(uint256 amount, Plan plan) external nonReentrant whenNotPaused {
@@ -259,51 +299,11 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         _invest(msg.sender, amount, plan);
     }
 
-    function registerAndInvestWithPermit(
-        address referrer,
-        Leg leg,
-        Split split,
-        uint256 amount,
-        Plan plan,
-        uint256 deadline,
-        uint8 v,
-        bytes32 r,
-        bytes32 s
-    ) external nonReentrant whenNotPaused {
-        _register(msg.sender, referrer, referrer, leg, split, RewardMode.ROI);
-        IERC20Permit(address(paymentToken)).permit(msg.sender, address(this), amount, deadline, v, r, s);
-        _invest(msg.sender, amount, plan);
-    }
-
-    function registerAndInvestWithPermitAndMode(
-        address referrer,
-        Leg leg,
-        Split split,
-        RewardMode mode,
-        uint256 amount,
-        Plan plan,
-        uint256 deadline,
-        uint8 v,
-        bytes32 r,
-        bytes32 s
-    ) external nonReentrant whenNotPaused {
-        _register(msg.sender, referrer, referrer, leg, split, mode);
-        IERC20Permit(address(paymentToken)).permit(msg.sender, address(this), amount, deadline, v, r, s);
-        _invest(msg.sender, amount, plan);
-    }
-
     /**
      * @notice Registers under `referrer` (the placement parent) while crediting `sponsor`, the
      *         member whose invite was used. Pass address(0) as sponsor to credit the referrer.
      *         The sponsor must be the referrer or one of its uplines (spillover stays in their team).
      */
-    function registerWithSponsor(address sponsor, address referrer, Leg leg, Split split, RewardMode mode)
-        external
-        whenNotPaused
-    {
-        _register(msg.sender, sponsor, referrer, leg, split, mode);
-    }
-
     function registerAndInvestWithSponsor(
         address sponsor,
         address referrer,
@@ -316,6 +316,20 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     ) external nonReentrant whenNotPaused {
         _register(msg.sender, sponsor, referrer, leg, split, mode);
         IERC20Permit(address(paymentToken)).permit(msg.sender, address(this), amount, permit.deadline, permit.v, permit.r, permit.s);
+        _invest(msg.sender, amount, plan);
+    }
+
+    /// @notice Atomically registers with sponsor attribution and invests after ERC-20 approval.
+    function registerAndInvestWithSponsorAllowance(
+        address sponsor,
+        address referrer,
+        Leg leg,
+        Split split,
+        RewardMode mode,
+        uint256 amount,
+        Plan plan
+    ) external nonReentrant whenNotPaused {
+        _register(msg.sender, sponsor, referrer, leg, split, mode);
         _invest(msg.sender, amount, plan);
     }
 
@@ -352,12 +366,13 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     }
 
     function setRewardMode(RewardMode mode) external nonReentrant whenNotPaused {
-        if (!members[msg.sender].registered) revert InvalidReferrer();
+        if (!members[msg.sender].registered || deactivated[msg.sender]) revert InvalidReferrer();
         rewardMode[msg.sender] = mode;
         emit RewardModeSet(msg.sender, mode);
     }
 
     function claimRoi() external nonReentrant whenNotPaused returns (uint256 amount) {
+        if (!members[msg.sender].registered || deactivated[msg.sender]) revert MemberDeactivated();
         uint256 profit;
         bool compoundClaim;
         Position[] storage positions = _positions[msg.sender];
@@ -380,20 +395,6 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         emit RoiClaimed(msg.sender, amount);
         _payReferralRoi(msg.sender, profit);
     }
-
-    /// @dev Retained for ABI compatibility. Selected compound positions accrue without a keeper.
-    function processAutoCompound(address account) external nonReentrant whenNotPaused returns (uint256 created) {
-        if (!members[account].registered || rewardMode[account] != RewardMode.AutoCompound) {
-            revert AutoCompoundDisabled();
-        }
-        return 0;
-    }
-
-    function autoCompoundCarry(address account) external view returns (uint256) {
-        return rewardMode[account] == RewardMode.AutoCompound ? pendingRoi(account) : 0;
-    }
-
-    function unrecordedAutoCompoundDays(address) external pure returns (uint256) { return 0; }
 
     function _earned(Position storage position, uint256 at) private view returns (uint256) {
         if (at <= position.startedAt) return 0;
@@ -419,13 +420,14 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     function claimSalary() external nonReentrant whenNotPaused returns (uint256 amount) {
         Member storage member = members[msg.sender];
+        if (!member.registered || deactivated[msg.sender]) revert MemberDeactivated();
         _refreshSalary(msg.sender);
         if (member.salaryRank == 0 || member.salaryClaims >= 6) revert NothingToClaim();
         uint256 cyclesElapsed = (block.timestamp - member.salaryStartedAt) / SALARY_CYCLE;
         uint256 available = cyclesElapsed > 6 ? 6 : cyclesElapsed;
         if (available <= member.salaryClaims) revert NothingToClaim();
         uint8 cycles = uint8(available - member.salaryClaims);
-        (, uint256 salaryAmount) = salaryTier(member.salaryRank);
+        uint256 salaryAmount = cumulativeSalaryAmount(member.salaryRank);
         amount = salaryAmount * unit * cycles;
         member.salaryClaims += cycles;
         _requireBalance(amount);
@@ -589,7 +591,18 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         }
     }
 
-    function _register(address account, address sponsor, address referrer, Leg leg, Split, RewardMode mode) private {
+    /// @notice Total per-cycle salary for a rank, including every lower unlocked rank.
+    /// @dev Example: Rank 3 receives Rank 1 + Rank 2 + Rank 3 = 25 + 50 + 125 = 200 USDT.
+    function cumulativeSalaryAmount(uint8 rank) public view returns (uint256 amountUsd) {
+        if (rank == 0 || rank > SALARY_RANKS) revert InvalidAmount();
+        for (uint8 i = 1; i <= rank; ++i) {
+            (, uint256 tierAmount) = salaryTier(i);
+            amountUsd += tierAmount;
+        }
+    }
+
+    function _register(address account, address sponsor, address referrer, Leg leg, Split, RewardMode mode) internal {
+        if (deactivated[account]) revert MemberDeactivated();
         if (members[account].registered) revert AlreadyRegistered();
         if (referrer == address(0) || referrer == account || !members[referrer].registered) revert InvalidReferrer();
         if (directLeg[referrer][leg] != address(0)) revert LegOccupied();
@@ -597,6 +610,9 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         if (sponsor != referrer && (sponsor == account || !members[sponsor].registered || !_isUpline(sponsor, referrer))) {
             revert InvalidSponsor();
         }
+        // Sponsor-aware spillover must follow the selected organization at every depth:
+        // A -> A -> A or B -> B -> B. Mixed-side paths are rejected.
+        if (sponsor != referrer && !_isStrictSidePath(sponsor, referrer, leg)) revert StrictSideMismatch();
         members[account].registered = true;
         members[account].referrer = referrer;
         // Kept at its legacy zero value solely to preserve the deployed Member storage layout.
@@ -611,8 +627,8 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         emit RewardModeSet(account, mode);
     }
 
-    function _invest(address account, uint256 amount, Plan plan) private {
-        if (!members[account].registered) revert InvalidReferrer();
+    function _invest(address account, uint256 amount, Plan plan) internal {
+        if (!members[account].registered || deactivated[account]) revert InvalidReferrer();
         if (amount < unit || amount > 2_500 * unit) revert InvalidAmount();
         if (_positions[account].length >= MAX_POSITIONS) revert TooManyPositions();
 
@@ -634,6 +650,24 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         totalDeposited += amount;
         _propagateBusiness(account, amount);
         emit Invested(account, _positions[account].length - 1, amount, plan, rate, ends);
+    }
+
+    function _importLegacyEntries(LegacyImportEntry[] calldata entries) private returns (uint256 principal) {
+        if (entries.length == 0) revert InvalidAmount();
+        for (uint256 i; i < entries.length; ++i) {
+            LegacyImportEntry calldata entry = entries[i];
+            if (!deactivated[entry.account] || members[entry.account].registered) revert AlreadyRegistered();
+            delete _positions[entry.account];
+            delete directLeg[entry.account][Leg.A];
+            delete directLeg[entry.account][Leg.B];
+            delete _directReferrals[entry.account];
+            delete members[entry.account];
+            deactivated[entry.account] = false;
+            _register(entry.account, entry.sponsor, entry.sponsor, entry.leg, Split.A60B40, RewardMode.ROI);
+            (uint16 rate, uint32 earningDuration) = planTerms(entry.amount, entry.plan);
+            _createPosition(entry.account, entry.amount, entry.plan, rate, earningDuration);
+            principal += entry.amount;
+        }
     }
 
     /**
@@ -710,6 +744,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     }
 
     function _payReferralLevel(address earner, address source, uint8 level, uint256 roi) private {
+        if (!members[earner].registered) return;
         uint256 reward = roi * referralRateBps[level - 1] / BPS;
         // ROI-mode referral income is limited to 3x the earner's fresh wallet deposits.
         // Every later deposit adds another 3x capacity; prior payments never reset.
@@ -759,6 +794,16 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         return false;
     }
 
+    function _isStrictSidePath(address sponsor, address placement, Leg leg) private view returns (bool) {
+        address cursor = sponsor;
+        for (uint256 depth; depth < 64; ++depth) {
+            cursor = directLeg[cursor][leg];
+            if (cursor == placement) return true;
+            if (cursor == address(0)) return false;
+        }
+        return false;
+    }
+
     function _requireBalance(uint256 amount) private view {
         if (paymentToken.balanceOf(address(this)) < amount) revert Insolvent();
     }
@@ -771,5 +816,5 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    uint256[35] private __gap;
+    uint256[33] private __gap;
 }
