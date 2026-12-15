@@ -81,6 +81,14 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         uint32 payments;
     }
 
+    /// @dev Retained because the first fresh-business upgrade reserved this mapping's value type.
+    ///      The corrected cumulative-threshold implementation does not read these checkpoints.
+    struct SalaryCheckpoint {
+        uint128 legABaseline;
+        uint128 legBBaseline;
+        bool initialized;
+    }
+
     /// @notice Live payout details for one position, calculated with the same rules used by claimRoi.
     struct PositionRoiDetails {
         uint256 accruedPayout;
@@ -166,6 +174,9 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     bool public additionalLegacyImportCompleted;
     bool public legacySponsorRootReactivated;
 
+    /// @dev Retained for UUPS storage compatibility with the first fresh-business implementation.
+    mapping(address => SalaryCheckpoint) private _salaryCheckpoints;
+
     error Paused();
     error InvalidAmount();
     error InvalidReferrer();
@@ -191,6 +202,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     event RoiCompounded(address indexed member, uint256 indexed positionId, uint256 amount, Plan plan);
     event ReferralPaid(address indexed earner, address indexed source, uint8 level, uint256 amount);
     event SalaryActivated(address indexed member, uint8 rank, uint256 businessVolume);
+    event SalaryRankCorrected(address indexed member, uint8 previousRank, uint8 correctedRank);
     event SalaryClaimed(address indexed member, uint8 rank, uint8 cycle, uint256 amount);
     event RewardsFunded(address indexed funder, uint256 amount);
     event PauseSet(bool paused);
@@ -564,11 +576,44 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     }
 
     function currentSalaryRank(address account) public view returns (uint8 rank) {
-        uint256 business = _balancedBusiness(members[account]);
+        Member storage member = members[account];
+        uint256 weakerOrganization = member.legABusiness < member.legBBusiness
+            ? member.legABusiness
+            : member.legBBusiness;
+        uint256 cumulativeRequired;
         for (uint8 i = 1; i <= SALARY_RANKS; ++i) {
             (uint256 requiredBusiness,) = salaryTier(i);
-            if (business >= requiredBusiness * unit) rank = i;
+            cumulativeRequired += requiredBusiness * unit / 2;
+            if (weakerOrganization < cumulativeRequired) return rank;
+            rank = i;
         }
+    }
+
+    /// @notice A/B business remaining toward the next rank after prior rank requirements are deducted.
+    function salaryQualification(address account)
+        external
+        view
+        returns (uint256 organizationA, uint256 organizationB, uint256 requiredPerOrganization, uint8 nextRank)
+    {
+        Member storage member = members[account];
+        uint8 rank = currentSalaryRank(account);
+        if (rank >= SALARY_RANKS) return (0, 0, 0, 0);
+        nextRank = rank + 1;
+        uint256 consumedPerOrganization;
+        for (uint8 i = 1; i <= rank; ++i) {
+            (uint256 consumedBusiness,) = salaryTier(i);
+            consumedPerOrganization += consumedBusiness * unit / 2;
+        }
+        (uint256 requiredBusiness,) = salaryTier(nextRank);
+        requiredPerOrganization = requiredBusiness * unit / 2;
+        organizationA = uint256(member.legABusiness) - consumedPerOrganization;
+        organizationB = uint256(member.legBBusiness) - consumedPerOrganization;
+    }
+
+    /// @notice Reconciles a stored legacy rank with the incremental per-organization thresholds.
+    /// @dev Anyone may call this because the corrected rank is derived entirely from on-chain data.
+    function syncSalaryRank(address account) external {
+        _refreshSalary(account);
     }
 
     /// @notice Business requirement and per-cycle payment for ranks 1-8, in whole USDT.
@@ -777,13 +822,17 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     function _refreshSalary(address account) private {
         Member storage member = members[account];
-        uint8 rank = currentSalaryRank(account);
-        if (rank > member.salaryRank) {
-            member.salaryRank = rank;
-            member.salaryClaims = 0;
-            member.salaryStartedAt = uint40(block.timestamp);
-            emit SalaryActivated(account, rank, _balancedBusiness(member));
+        uint8 previousRank = member.salaryRank;
+        uint8 correctedRank = currentSalaryRank(account);
+        if (correctedRank == previousRank) return;
+        member.salaryRank = correctedRank;
+        if (correctedRank < previousRank) {
+            emit SalaryRankCorrected(account, previousRank, correctedRank);
+            return;
         }
+        member.salaryClaims = 0;
+        member.salaryStartedAt = uint40(block.timestamp);
+        emit SalaryActivated(account, correctedRank, _balancedBusiness(member));
     }
 
     function _isUpline(address candidate, address node) private view returns (bool) {
@@ -816,5 +865,5 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    uint256[33] private __gap;
+    uint256[32] private __gap;
 }

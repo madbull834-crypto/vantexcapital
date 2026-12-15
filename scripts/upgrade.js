@@ -24,15 +24,24 @@ async function main() {
   }
   const currentTreasury = await current.treasury().catch(() => ethers.ZeroAddress);
   const treasury = currentTreasury === ethers.ZeroAddress ? process.env.TREASURY_ADDRESS : currentTreasury;
+  const salarySyncAccount = process.env.SALARY_SYNC_ACCOUNT || "";
+  if (salarySyncAccount && !ethers.isAddress(salarySyncAccount)) {
+    throw new Error("SALARY_SYNC_ACCOUNT must be a valid address when configured.");
+  }
   if (!ethers.isAddress(treasury) || treasury === ethers.ZeroAddress) {
     throw new Error("Set TREASURY_ADDRESS when upgrading a proxy that does not have a treasury configured.");
   }
+  const postUpgradeCall = currentTreasury === ethers.ZeroAddress
+    ? { fn: "setTreasury", args: [treasury] }
+    : salarySyncAccount
+      ? { fn: "syncSalaryRank", args: [salarySyncAccount] }
+      : null;
   // Always deploy the implementation compiled from the current source. This avoids accidentally
   // reusing a stale manifest entry when an earlier implementation has a matching validation hash.
   const upgraded = await upgrades.upgradeProxy(proxyAddress, VantexCapital, {
     kind: "uups",
     redeployImplementation: "always",
-    ...(currentTreasury === ethers.ZeroAddress ? { call: { fn: "setTreasury", args: [treasury] } } : {})
+    ...(postUpgradeCall ? { call: postUpgradeCall } : {})
   });
   const upgradeTransaction = upgraded.deployTransaction ?? upgraded.deploymentTransaction();
   if (!upgradeTransaction) throw new Error("The upgrade transaction is unavailable.");
@@ -45,7 +54,8 @@ async function main() {
     treasury,
     proxy: proxyAddress,
     implementation,
-    upgradeTransaction: upgradeTransaction.hash
+    upgradeTransaction: upgradeTransaction.hash,
+    salarySyncAccount: salarySyncAccount || null
   }, null, 2));
 }
 

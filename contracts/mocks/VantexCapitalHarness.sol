@@ -62,4 +62,10 @@ contract VantexCapitalHarness is VantexCapital {
     function prepareAdditionalLegacyImport(address[] calldata accounts) external onlyOwner {
         for (uint256 i; i < accounts.length; ++i) deactivated[accounts[i]] = true;
     }
+
+    function setSalaryStateForTest(address account, uint8 rank, uint8 claims, uint40 startedAt) external onlyOwner {
+        members[account].salaryRank = rank;
+        members[account].salaryClaims = claims;
+        members[account].salaryStartedAt = startedAt;
+    }
 }

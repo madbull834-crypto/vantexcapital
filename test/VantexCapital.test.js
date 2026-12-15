@@ -362,16 +362,29 @@ describe("VantexCapital", function () {
     await expect(vantex.salaryTier(0)).to.be.revertedWithCustomError(vantex, "InvalidAmount");
     await expect(vantex.salaryTier(9)).to.be.revertedWithCustomError(vantex, "InvalidAmount");
 
-    await token.mint(alice.address, usdt(25_000));
-    await token.mint(bob.address, usdt(25_000));
+    await token.mint(alice.address, usdt(125_000));
+    await token.mint(bob.address, usdt(125_000));
     await vantex.connect(alice).register(owner.address, 0, 0);
     await vantex.connect(bob).register(owner.address, 1, 0);
-    for (let i = 0; i < 50; i += 1) {
-      await vantex.connect(alice).invest(usdt(2500), 3);
-      await vantex.connect(bob).invest(usdt(2500), 3);
+
+    const investLeg = async (signer, amount) => {
+      for (let remaining = amount; remaining > 0;) {
+        const chunk = Math.min(2500, remaining);
+        const plan = chunk > 1000 ? 3 : chunk > 500 ? 2 : chunk > 100 ? 1 : 0;
+        await vantex.connect(signer).invest(usdt(chunk), plan);
+        remaining -= chunk;
+      }
+    };
+    for (let rank = 1; rank <= tiers.length; rank += 1) {
+      const requiredPerOrganization = Number(tiers[rank - 1][0] / 2n);
+      await investLeg(alice, requiredPerOrganization);
+      expect((await vantex.members(owner.address)).salaryRank).to.equal(rank - 1);
+      await investLeg(bob, requiredPerOrganization);
+      expect((await vantex.members(owner.address)).salaryRank).to.equal(rank);
     }
 
-    expect(await vantex.balancedBusiness(owner.address)).to.equal(usdt(250_000));
+    // Every rank consumes fresh business, so the lifetime matched total is the sum of all tiers.
+    expect(await vantex.balancedBusiness(owner.address)).to.equal(usdt(438_000));
     expect(await vantex.currentSalaryRank(owner.address)).to.equal(8);
     expect((await vantex.members(owner.address)).salaryRank).to.equal(8);
     await time.increase(15 * DAY);
@@ -382,12 +395,13 @@ describe("VantexCapital", function () {
 
   it("pays every unlocked salary rank cumulatively", async function () {
     const { owner, alice, bob, token, vantex } = await fixture();
-    await token.mint(alice.address, usdt(1500));
-    await token.mint(bob.address, usdt(1500));
     await vantex.connect(alice).register(owner.address, 0, 0);
     await vantex.connect(bob).register(owner.address, 1, 0);
-    await vantex.connect(alice).invest(usdt(2500), 3);
-    await vantex.connect(bob).invest(usdt(2500), 3);
+    // Rank 1 consumes $500 per organization, Rank 2 a fresh $1,000 and Rank 3 a fresh $2,500.
+    for (const [amount, plan] of [[500, 1], [1000, 2], [2500, 3]]) {
+      await vantex.connect(alice).invest(usdt(amount), plan);
+      await vantex.connect(bob).invest(usdt(amount), plan);
+    }
 
     expect((await vantex.members(owner.address)).salaryRank).to.equal(3);
     expect(await vantex.cumulativeSalaryAmount(3)).to.equal(200);
@@ -395,6 +409,47 @@ describe("VantexCapital", function () {
     const before = await token.balanceOf(owner.address);
     await vantex.claimSalary();
     expect(await token.balanceOf(owner.address)).to.equal(before + usdt(200));
+  });
+
+  it("requires each rank's additional A and B business without double-counting prior ranks", async function () {
+    const { owner, alice, bob, vantex } = await fixture();
+    await vantex.connect(alice).register(owner.address, 0, 0);
+    await vantex.connect(bob).register(owner.address, 1, 0);
+
+    // Rank 1 consumes $500 from each lifetime leg; excess remains progress toward Rank 2.
+    await vantex.connect(alice).invest(usdt(1000), 2);
+    await vantex.connect(bob).invest(usdt(500), 1);
+    expect((await vantex.members(owner.address)).salaryRank).to.equal(1);
+    expect(await vantex.salaryQualification(owner.address)).to.deep.equal([usdt(500), 0n, usdt(1000), 2n]);
+
+    await vantex.connect(bob).invest(usdt(800), 2);
+    await vantex.connect(alice).invest(usdt(500), 1);
+    expect((await vantex.members(owner.address)).salaryRank).to.equal(1);
+    expect(await vantex.salaryQualification(owner.address)).to.deep.equal([usdt(1000), usdt(800), usdt(1000), 2n]);
+
+    await vantex.connect(bob).invest(usdt(200), 1);
+    expect((await vantex.members(owner.address)).salaryRank).to.equal(2);
+    expect(await vantex.salaryQualification(owner.address)).to.deep.equal([0n, 0n, usdt(2500), 3n]);
+  });
+
+  it("downgrades an invalid legacy rank without resetting its salary cycle", async function () {
+    const { owner, alice, bob, vantex } = await fixture();
+    await vantex.connect(alice).register(owner.address, 0, 0);
+    await vantex.connect(bob).register(owner.address, 1, 0);
+    await vantex.connect(alice).invest(usdt(2500), 3);
+    await vantex.connect(alice).invest(usdt(271), 1);
+    await vantex.connect(bob).invest(usdt(1000), 2);
+    await vantex.connect(bob).invest(usdt(300), 1);
+
+    const startedAt = Number(await time.latest()) - DAY;
+    await vantex.setSalaryStateForTest(owner.address, 2, 1, startedAt);
+    await expect(vantex.syncSalaryRank(owner.address))
+      .to.emit(vantex, "SalaryRankCorrected").withArgs(owner.address, 2, 1);
+    const member = await vantex.members(owner.address);
+    expect(member.salaryRank).to.equal(1);
+    expect(member.salaryClaims).to.equal(1);
+    expect(member.salaryStartedAt).to.equal(startedAt);
+    expect(await vantex.salaryQualification(owner.address)).to.deep.equal([usdt(2271), usdt(800), usdt(1000), 2n]);
   });
 
   it("uses indirect team business for salary qualification", async function () {

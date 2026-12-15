@@ -21,7 +21,7 @@ module.exports = {
   solidity: {
     version: "0.8.24",
     // Favor deployable bytecode size; the implementation is close to the EIP-170 limit.
-    settings: { optimizer: { enabled: true, runs: 1 } }
+    settings: { optimizer: { enabled: true, runs: 1 }, viaIR: true }
   },
   networks: {
     hardhat: { allowUnlimitedContractSize: true },

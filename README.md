@@ -10,7 +10,7 @@ Full-stack EVM implementation of the supplied Vantex Capital brochure: a Solidit
 - Team deposits continue to propagate through the binary A/B organization for salary qualification.
 - Binary A/B registration with selectable 60/40 or 40/60 volume normalization.
 - Strict-side placement: an A selection follows only A slots at every depth, while B follows only B slots.
-- Eight cumulative salary ranks at $1k/$2k/$5k/$10k/$20k/$50k/$100k/$250k business. Each rank adds $25/$50/$125/$250/$500/$1,250/$2,500/$6,250 to the 15-day payment, so members receive every unlocked rank for six cycles.
+- Eight cumulative salary ranks requiring additional 50:50 business at each stage: $500/$1k/$2.5k/$5k/$10k/$25k/$50k/$125k in both Organizations A and B. Prior requirements are deducted once, producing cumulative per-leg thresholds of $500/$1.5k/$4k/$9k/$19k/$44k/$94k/$219k. Each rank adds $25/$50/$125/$250/$500/$1,250/$2,500/$6,250 to the 15-day payment, paid for six cycles.
 - New investment principal is transferred directly to the configured treasury. ROI, referral, salary, and returned-principal claims are paid only from the separately funded contract reward pool.
 
 ## BSC Testnet contracts
@@ -49,7 +49,7 @@ To upgrade the implementation while preserving proxy state, set `VANTEX_PROXY_AD
 ### Current BSC Mainnet contracts
 
 - Vantex UUPS proxy: `0x7deA6E17842011A71948B415f66d07bB5317331F`
-- Implementation: `0x6F2C5131f9B04a5E3eb2d31751FD28792CAB5bB3`
+- Implementation: `0x085E76feB9643253250EcC9b9A71d00035C4aF3f`
 - Payment token (USDT): `0x55d398326f99059fF775485246999027B3197955`
 - Treasury: `0x9eea22e760d5d01e3badf8dc764eff8175982570`
 - Owner: `0x8c660f7A2005b901E4b5fbfD487954FB368e1a7a`
@@ -67,6 +67,8 @@ To upgrade the implementation while preserving proxy state, set `VANTEX_PROXY_AD
 - Fourteen-member 1,300 USDT no-transfer import: `0x89378e78769d909330f74d195db1155e4c9282579a24bdbc82e7225703f6aa7e`
 - Additional-import implementation transaction: `0x6fcbdf1eb56187634c3c975bb3a854d5235cbf5ef8733f6263f9b8da9503e80e`
 - Seven-member 2,264 USDT no-transfer import: `0xa5d197c4ea6c16476d0775709582af43b6a88d0ca115f7aced82f6d83dec3044`
+- Fresh-business-per-rank salary upgrade transaction: `0x1c4837c67f39e460aa07f0b04bc2e8017f7da799eae7c1a60a3e78faf4b22685`
+- Incremental-threshold salary correction transaction: `0x92a606f369deac0383dcab21520ca852bb2bfb956fe31965e745ae388633475a`
 - Recorded total deposited after both imports: `4,675 USDT`
 - Sponsor-root reactivation implementation transaction: `0xcdcb304d1424fd59094e5f10f98d3c67af36d3ef9d92893c0b0a5ce1b011fbcc`
 - Sponsor-root reactivation transaction: `0x2bbf8c63d507521d427b80f1f71f0c87eaec3696d1ea15dd4d8d4460e04bb68a`

@@ -215,7 +215,11 @@ export default function Dashboard(props) {
   const totalBusiness = aBusiness + bBusiness;
   const aPercent = totalBusiness ? (aBusiness / totalBusiness) * 100 : 50;
   const balanced = Number(data.business || 0);
-  const salaryRank = member ? Number(member.salaryRank) : 0;
+  const salaryRank = data.salaryRank ?? (member ? Number(member.salaryRank) : 0);
+  const freshSalaryA = Number(data.salaryQualification?.organizationA || 0);
+  const freshSalaryB = Number(data.salaryQualification?.organizationB || 0);
+  const salaryRequiredPerOrganization = Number(data.salaryQualification?.requiredPerOrganization || 0);
+  const freshSalaryMatched = Math.min(freshSalaryA, freshSalaryB);
   const salaryClaims = member ? Number(member.salaryClaims) : 0;
   const salaryStartedAt = member ? Number(member.salaryStartedAt) : 0;
   const cyclesElapsed = salaryRank ? Math.min(6, Math.floor((now - salaryStartedAt) / SALARY_CYCLE)) : 0;
@@ -369,10 +373,10 @@ export default function Dashboard(props) {
     {salaryRank ? <>
       <div className="db-salary-row"><div><span>Pays</span><b>${salaryPay}</b><small>every 15 days</small></div><div><span>Cycles</span><b>{salaryClaims}/6</b><small>claimed</small></div><div><span>Next cycle</span><b>{nextSalaryAt ? countdown(nextSalaryAt - now) : "Done"}</b><small>{nextSalaryAt ? dateLabel(nextSalaryAt) : "all cycles unlocked"}</small></div></div>
       <Progress value={(salaryClaims / 6) * 100}/>
-    </> : <p className="db-muted">Reach <b>${salaryTiers[0].need.toLocaleString()}</b> balanced team volume to unlock a ${salaryTiers[0].pay} salary every 15 days for 6 cycles.</p>}
+    </> : <p className="db-muted">Add <b>$500 of new business in both A and B</b> to unlock a ${salaryTiers[0].pay} salary every 15 days for 6 cycles.</p>}
     {nextSalaryTier && <div className="db-next">
-      <div><span>Next: Rank {salaryRank + 1} · ${cumulativeSalaryPay(salaryRank + 1)}/cycle cumulative</span><b>${money(balanced, 0)} / ${nextSalaryTier.need.toLocaleString()}</b></div>
-      <Progress value={(balanced / nextSalaryTier.need) * 100} tone="blue"/>
+      <div><span>Next: Rank {salaryRank + 1} · ${cumulativeSalaryPay(salaryRank + 1)}/cycle cumulative</span><b>A ${money(freshSalaryA, 0)} · B ${money(freshSalaryB, 0)} / ${money(salaryRequiredPerOrganization, 0)} each</b></div>
+      <Progress value={salaryRequiredPerOrganization ? (freshSalaryMatched / salaryRequiredPerOrganization) * 100 : 0} tone="blue"/>
     </div>}
     <button className="db-btn gold full" disabled={busy || !account || salaryClaimable <= 0} onClick={() => transact("claimSalary")}>{salaryClaimable > 0 ? `Claim $${money(salaryClaimable * salaryPay, 0)} salary` : "No salary to claim yet"}</button>
   </section>;
@@ -386,7 +390,7 @@ export default function Dashboard(props) {
     <div className="db-legbar"><i style={{ width: `${aPercent}%` }}/><em style={{ width: `${100 - aPercent}%` }}/></div>
     <div className="db-kv"><span>Balanced volume</span><b>${money(balanced, 0)}</b></div>
     <div className="db-kv"><span>Salary qualification</span><b>{salaryRank ? `Rank ${salaryRank}` : "Building volume"}</b></div>
-    <p className="db-fine">All team deposits count toward salary through 50:50 matched volume across A and B. ROI-on-ROI is separate and comes only from your direct referrals.</p>
+    <p className="db-fine">Each rank requires additional business in both A and B. Earlier rank requirements are deducted once, while volume above them remains progress toward the next rank.</p>
   </section>;
 
   // ---------- Views ----------
@@ -526,7 +530,7 @@ export default function Dashboard(props) {
       <div className="db-income-main">
         <span className="db-label"><Crown size={14}/> Salary available</span>
         <strong className="db-hero-value">${money(salaryAvailable)}</strong>
-        <p>{salaryRank ? <>Rank {salaryRank} pays <b>${salaryPay}</b> every 15 days for six cycles.</> : "Build equal 50:50 volume across Organizations A and B to unlock salary income."}</p>
+        <p>{salaryRank ? <>Rank {salaryRank} pays <b>${salaryPay}</b> every 15 days for six cycles.</> : "Add $500 of new business in both Organizations A and B to unlock Rank 1."}</p>
       </div>
       <div className="db-income-stats">
         <div><span>Current rank</span><b>{salaryRank || "–"}</b></div>
@@ -541,13 +545,16 @@ export default function Dashboard(props) {
     <div className="db-grid even">{SalaryCard}{TeamVolumeCard}</div>
     <section className="db-card"><div className="db-card-head"><div><span className="db-eyebrow">Salary milestones</span><h2>50:50 qualification table</h2></div><span className="db-chip">6 payments each</span></div>
       <div className="db-salary-tiers">{salaryTiers.map((tier, index) => {
-        const unlocked = balanced >= tier.need;
+        const unlocked = salaryRank >= index + 1;
         const active = salaryRank === index + 1;
+        const isNext = salaryRank === index;
+        const requiredEach = tier.need / 2;
+        const progress = unlocked ? 100 : isNext && requiredEach ? Math.min(100, freshSalaryMatched / requiredEach * 100) : 0;
         return <article key={tier.need} className={`${unlocked ? "unlocked" : ""} ${active ? "active" : ""}`}>
-          <span>Rank {index + 1}{active && <em>Current</em>}</span><strong>${cumulativeSalaryPay(index + 1)}<small>/cycle total</small></strong><b>${tier.need.toLocaleString()} business</b><small>Includes ${index ? `Ranks 1–${index + 1}` : "Rank 1"} · this rank adds ${tier.pay}</small><Progress value={Math.min(100, balanced / tier.need * 100)} tone={unlocked ? "green" : "blue"}/>
+          <span>Rank {index + 1}{active && <em>Current</em>}</span><strong>${cumulativeSalaryPay(index + 1)}<small>/cycle total</small></strong><b>${requiredEach.toLocaleString()} new in A + B</b><small>Includes ${index ? `Ranks 1–${index + 1}` : "Rank 1"} · this rank adds ${tier.pay}</small><Progress value={progress} tone={unlocked ? "green" : "blue"}/>
         </article>;
       })}</div>
-      <p className="db-fine">When a higher rank is reached, its six-payment cycle begins from the qualification time. Deposited business counts; compound profit does not add team business.</p>
+      <p className="db-fine">Each rank's requirement is added to the previous totals: $500 per leg for Rank 1, $1,500 total per leg for Rank 2, and $4,000 total per leg for Rank 3. Deposited business counts; compound profit does not.</p>
     </section>
   </>;
 

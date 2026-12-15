@@ -68,6 +68,8 @@ const VANTEX_ABI = [
   "function roiDetailsOf(address) view returns ((uint256 accruedPayout,uint256 claimedPayout,uint256 claimablePayout,uint256 profitAccrued,uint256 capitalReturned,uint256 maximumPayout,bool active)[])",
   "function compoundTerms(uint256 amount,uint8 plan) view returns (uint16 rate,uint32 earningDuration)",
   "function balancedBusiness(address) view returns (uint256)",
+  "function currentSalaryRank(address) view returns (uint8)",
+  "function salaryQualification(address) view returns (uint256 organizationA,uint256 organizationB,uint256 requiredPerOrganization,uint8 nextRank)",
   "function roiLevelQualification(address) view returns (uint256 organizationA,uint256 organizationB,uint8 level)",
   "function positionsOf(address) view returns (tuple(uint128 principal,uint128 claimed,uint40 startedAt,uint40 endsAt,uint16 dailyRateBps,uint8 plan)[])",
   "function invest(uint256 amount,uint8 plan)",
@@ -216,16 +218,24 @@ function App() {
       const token = new ethers.Contract(TOKEN_ADDRESS, TOKEN_ABI, activeProvider);
       const referralTotalPromise = reader.referralEarnings(activeAccount).catch(() => 0n);
       const rewardModePromise = reader.rewardMode(activeAccount).catch(() => 0n);
+      const salaryRankPromise = reader.currentSalaryRank(activeAccount).catch(() => null);
+      const salaryQualificationPromise = reader.salaryQualification(activeAccount).catch(() => null);
       // Older proxy deployments do not have roiDetailsOf yet, so keep positionsOf as a safe fallback.
       const roiDetailsPromise = reader.roiDetailsOf(activeAccount).catch(() => []);
-      const [member, pending, business, referralTotal, memberRewardMode, roiQualification, positions, roiDetails, balance, directA, directB, gas] = await Promise.all([
+      const [member, pending, business, referralTotal, memberRewardMode, effectiveSalaryRank, salaryQualificationRaw, roiQualification, positions, roiDetails, balance, directA, directB, gas] = await Promise.all([
         reader.members(activeAccount), reader.pendingRoi(activeAccount), reader.balancedBusiness(activeAccount),
-        referralTotalPromise, rewardModePromise, reader.roiLevelQualification(activeAccount).catch(() => null), reader.positionsOf(activeAccount), roiDetailsPromise,
+        referralTotalPromise, rewardModePromise, salaryRankPromise, salaryQualificationPromise, reader.roiLevelQualification(activeAccount).catch(() => null), reader.positionsOf(activeAccount), roiDetailsPromise,
         token.balanceOf(activeAccount), reader.directLeg(activeAccount, 0), reader.directLeg(activeAccount, 1),
         activeProvider.getBalance(activeAccount).catch(() => null)
       ]);
+      const salaryQualification = salaryQualificationRaw ? {
+        organizationA: Number(ethers.formatUnits(salaryQualificationRaw.organizationA, TOKEN_DECIMALS)),
+        organizationB: Number(ethers.formatUnits(salaryQualificationRaw.organizationB, TOKEN_DECIMALS)),
+        requiredPerOrganization: Number(ethers.formatUnits(salaryQualificationRaw.requiredPerOrganization, TOKEN_DECIMALS)),
+        nextRank: Number(salaryQualificationRaw.nextRank)
+      } : null;
       if (member.registered) storage.clear();
-      setData({ member, gas, pending: ethers.formatUnits(pending, TOKEN_DECIMALS), business: ethers.formatUnits(business, TOKEN_DECIMALS), referralEarnings: ethers.formatUnits(referralTotal, TOKEN_DECIMALS), rewardMode: Number(memberRewardMode), roiQualification, positions, roiDetails, balance: ethers.formatUnits(balance, TOKEN_DECIMALS), directA, directB });
+      setData({ member, gas, pending: ethers.formatUnits(pending, TOKEN_DECIMALS), business: ethers.formatUnits(business, TOKEN_DECIMALS), referralEarnings: ethers.formatUnits(referralTotal, TOKEN_DECIMALS), rewardMode: Number(memberRewardMode), salaryRank: effectiveSalaryRank === null ? null : Number(effectiveSalaryRank), salaryQualification, roiQualification, positions, roiDetails, balance: ethers.formatUnits(balance, TOKEN_DECIMALS), directA, directB });
       if (!member.registered) {
         setPlacementReady(false);
         try {

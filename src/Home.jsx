@@ -218,12 +218,12 @@ export default function Home({
       </section>
 
       <section className="hp-section hp-wrap hp-salary-section">
-        <div className="hp-head"><div><span className="hp-eyebrow">Business salary</span><h2>Milestones that pay</h2></div><p>Reach a balanced-business milestone to unlock a salary paid every 15 days for six cycles.</p></div>
+        <div className="hp-head"><div><span className="hp-eyebrow">Business salary</span><h2>Milestones that pay</h2></div><p>Each rank requires new business in both Organizations A and B after the previous rank, then pays every 15 days for six cycles.</p></div>
         <div className="hp-salary">{salaryTiers.map(([business, salary], index) => <article key={business}>
           <span><Crown size={14}/> Rank {index + 1}</span>
           <strong>${cumulativeSalaryPay(index + 1)}</strong><small>cumulative every 15 days × 6</small>
           <small>Rank {index + 1} adds ${salary}</small>
-          <p>${business.toLocaleString()} balanced business</p>
+          <p>${(business / 2).toLocaleString()} new in A and B each</p>
         </article>)}</div>
       </section>
 
