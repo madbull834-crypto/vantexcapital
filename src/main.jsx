@@ -321,6 +321,7 @@ function App() {
   // Payments made before the contract stored ROI-on-ROI history only exist as ReferralPaid events.
   // A dedicated log RPC can be configured for historical event queries.
   const LOG_RPC = import.meta.env.VITE_LOG_RPC || BSC_RPC;
+  const ROI_EVENT_HISTORY_ENABLED = import.meta.env.VITE_ROI_EVENT_HISTORY === "true";
   const LEGACY_FROM = Number(import.meta.env.VITE_LEGACY_FROM_BLOCK || DEPLOYMENT_BLOCK);
   const LEGACY_TO = Number(import.meta.env.VITE_LEGACY_TO_BLOCK || LEGACY_FROM - 1);
   const LOG_SPAN = 5000;
@@ -411,7 +412,12 @@ function App() {
   const loadRoiHistory = async (account) => {
     if (!account || !isConfigured) return [];
     const fallbackFromPositions = async () => {
-      const rows = (await readContract().positionsOf(account)).map((position, positionId) => ({
+      const reader = readContract();
+      const [positions, details] = await Promise.all([
+        reader.positionsOf(account),
+        reader.roiDetailsOf(account).catch(() => [])
+      ]);
+      const rows = positions.map((position, positionId) => ({
         id: `position-${positionId}`,
         type: "invested",
         amount: Number(ethers.formatUnits(position.principal, TOKEN_DECIMALS)),
@@ -421,10 +427,16 @@ function App() {
         endsAt: Number(position.endsAt),
         timestamp: Number(position.startedAt),
         transactionHash: null,
-        reconstructed: true
+        reconstructed: true,
+        accrued: details[positionId] ? Number(ethers.formatUnits(details[positionId].accruedPayout, TOKEN_DECIMALS)) : null,
+        claimed: details[positionId] ? Number(ethers.formatUnits(details[positionId].claimedPayout, TOKEN_DECIMALS)) : Number(ethers.formatUnits(position.claimed, TOKEN_DECIMALS)),
+        available: details[positionId] ? Number(ethers.formatUnits(details[positionId].claimablePayout, TOKEN_DECIMALS)) : null,
+        maximum: details[positionId] ? Number(ethers.formatUnits(details[positionId].maximumPayout, TOKEN_DECIMALS)) : null,
+        active: details[positionId]?.active ?? (Date.now() / 1000 < Number(position.endsAt))
       })).sort((a, b) => b.timestamp - a.timestamp || b.positionId - a.positionId);
       return Object.assign(rows, { partial: true });
     };
+    if (!ROI_EVENT_HISTORY_ENABLED) return fallbackFromPositions();
     try {
       const logProvider = new ethers.JsonRpcProvider(LOG_RPC, CHAIN_ID, { staticNetwork: true });
       const iface = new ethers.Interface([
