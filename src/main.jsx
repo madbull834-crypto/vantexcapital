@@ -410,41 +410,61 @@ function App() {
   // Complete personal ROI activity is reconstructed from the contract's immutable event log.
   const loadRoiHistory = async (account) => {
     if (!account || !isConfigured) return [];
-    const logProvider = new ethers.JsonRpcProvider(LOG_RPC, CHAIN_ID, { staticNetwork: true });
-    const iface = new ethers.Interface([
-      "event Invested(address indexed member,uint256 indexed positionId,uint256 amount,uint8 plan,uint16 dailyRateBps,uint40 endsAt)",
-      "event RoiClaimed(address indexed member,uint256 amount)"
-    ]);
-    const latest = await logProvider.getBlockNumber();
-    const ranges = [];
-    for (let block = LEGACY_FROM; block <= latest; block += LOG_SPAN) ranges.push([block, Math.min(latest, block + LOG_SPAN - 1)]);
-    const eventTopics = [iface.getEvent("Invested").topicHash, iface.getEvent("RoiClaimed").topicHash];
-    const topics = [eventTopics, ethers.zeroPadValue(account, 32)];
-    const fetchRange = async ([fromBlock, toBlock]) => {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try { return await logProvider.getLogs({ address: CONTRACT_ADDRESS, topics, fromBlock, toBlock }); }
-        catch { await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1))); }
-      }
-      throw new Error("ROI history log range failed");
+    const fallbackFromPositions = async () => {
+      const rows = (await readContract().positionsOf(account)).map((position, positionId) => ({
+        id: `position-${positionId}`,
+        type: "invested",
+        amount: Number(ethers.formatUnits(position.principal, TOKEN_DECIMALS)),
+        positionId,
+        plan: Number(position.plan),
+        rate: Number(position.dailyRateBps) / 100,
+        endsAt: Number(position.endsAt),
+        timestamp: Number(position.startedAt),
+        transactionHash: null,
+        reconstructed: true
+      })).sort((a, b) => b.timestamp - a.timestamp || b.positionId - a.positionId);
+      return Object.assign(rows, { partial: true });
     };
-    const logs = (await mapInChunks(ranges, 10, fetchRange)).flat();
-    const blocks = [...new Set(logs.map(log => log.blockNumber))];
-    const stamps = new Map(await mapInChunks(blocks, 10, async number => [number, (await logProvider.getBlock(number)).timestamp]));
-    return logs.map(log => {
-      const event = iface.parseLog(log);
-      const invested = event.name === "Invested";
-      return {
-        id: `${log.transactionHash}-${log.index}`,
-        type: invested ? "invested" : "claimed",
-        amount: Number(ethers.formatUnits(event.args.amount, TOKEN_DECIMALS)),
-        positionId: invested ? Number(event.args.positionId) : null,
-        plan: invested ? Number(event.args.plan) : null,
-        rate: invested ? Number(event.args.dailyRateBps) / 100 : null,
-        endsAt: invested ? Number(event.args.endsAt) : null,
-        timestamp: Number(stamps.get(log.blockNumber)),
-        transactionHash: log.transactionHash
+    try {
+      const logProvider = new ethers.JsonRpcProvider(LOG_RPC, CHAIN_ID, { staticNetwork: true });
+      const iface = new ethers.Interface([
+        "event Invested(address indexed member,uint256 indexed positionId,uint256 amount,uint8 plan,uint16 dailyRateBps,uint40 endsAt)",
+        "event RoiClaimed(address indexed member,uint256 amount)"
+      ]);
+      const latest = await logProvider.getBlockNumber();
+      const ranges = [];
+      for (let block = LEGACY_FROM; block <= latest; block += LOG_SPAN) ranges.push([block, Math.min(latest, block + LOG_SPAN - 1)]);
+      const eventTopics = [iface.getEvent("Invested").topicHash, iface.getEvent("RoiClaimed").topicHash];
+      const topics = [eventTopics, ethers.zeroPadValue(account, 32)];
+      const fetchRange = async ([fromBlock, toBlock]) => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try { return await logProvider.getLogs({ address: CONTRACT_ADDRESS, topics, fromBlock, toBlock }); }
+          catch { await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1))); }
+        }
+        throw new Error("ROI history log range failed");
       };
-    }).sort((a, b) => b.timestamp - a.timestamp || b.id.localeCompare(a.id));
+      const logs = (await mapInChunks(ranges, 10, fetchRange)).flat();
+      const blocks = [...new Set(logs.map(log => log.blockNumber))];
+      const stamps = new Map(await mapInChunks(blocks, 10, async number => [number, (await logProvider.getBlock(number)).timestamp]));
+      const rows = logs.map(log => {
+        const event = iface.parseLog(log);
+        const invested = event.name === "Invested";
+        return {
+          id: `${log.transactionHash}-${log.index}`,
+          type: invested ? "invested" : "claimed",
+          amount: Number(ethers.formatUnits(event.args.amount, TOKEN_DECIMALS)),
+          positionId: invested ? Number(event.args.positionId) : null,
+          plan: invested ? Number(event.args.plan) : null,
+          rate: invested ? Number(event.args.dailyRateBps) / 100 : null,
+          endsAt: invested ? Number(event.args.endsAt) : null,
+          timestamp: Number(stamps.get(log.blockNumber)),
+          transactionHash: log.transactionHash
+        };
+      }).sort((a, b) => b.timestamp - a.timestamp || b.id.localeCompare(a.id));
+      return Object.assign(rows, { partial: false });
+    } catch {
+      return fallbackFromPositions();
+    }
   };
 
   // Walks the member's placement tree level by level for team-business and salary visibility.

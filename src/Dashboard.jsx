@@ -498,16 +498,17 @@ export default function Dashboard(props) {
         <button className="db-link-btn" onClick={fetchRoiHistory} disabled={roiHistory.status === "loading"}>{roiHistory.status === "loading" ? <><Loader2 size={14} className="db-spin"/> Loading</> : <><RefreshCw size={14}/> Refresh</>}</button>
       </div>
       {roiHistory.status === "error" && <p className="db-inline-warn"><CircleAlert size={14}/> {roiHistory.error} <button onClick={fetchRoiHistory}>Try again</button></p>}
+      {roiHistory.data.partial && <div className="db-banner"><CircleAlert size={18}/><span><b>Showing contract positions.</b> The public event-history service is temporarily unavailable, so individual claim transactions may be missing. Your balances and position amounts remain live from the contract.</span></div>}
       {roiHistory.status === "loading" && !roiHistory.data.length ? <div className="db-pay-list">{[0, 1, 2].map(i => <div key={i} className="db-pay-row skeleton"/>)}</div>
-        : !roiHistory.data.length ? <div className="db-empty"><TrendingUp size={30}/><b>No ROI history yet</b><span>Your investments and reward claims will appear here.</span></div>
+        : !roiHistory.data.length ? <div className="db-empty"><TrendingUp size={30}/><b>No ROI history yet</b><span>{roiHistory.data.partial ? "No ROI positions were found for this wallet." : "Your investments and reward claims will appear here."}</span></div>
         : <div className="db-pay-list">{roiHistory.data.slice(0, roiHistoryShown).map(item => <div key={item.id} className={`db-pay-row ${item.type}`}>
           <span className="db-pay-level">{item.type === "invested" ? <Plus size={16}/> : <ArrowDownToLine size={16}/>}</span>
-          <div className="db-pay-from"><b>{item.type === "invested" ? `${planNames[item.plan] || "Package"} position created` : "Rewards claimed to wallet"}</b><small>{dateLabel(item.timestamp)} at {timeLabel(item.timestamp)}{item.type === "invested" ? ` · Position #${item.positionId + 1} · ${item.rate.toFixed(2)}%/day` : ""}</small></div>
+          <div className="db-pay-from"><b>{item.type === "invested" ? `${planNames[item.plan] || "Package"} position created` : "Rewards claimed to wallet"}</b><small>{dateLabel(item.timestamp)} at {timeLabel(item.timestamp)}{item.type === "invested" ? ` · Position #${item.positionId + 1} · ${item.rate.toFixed(2)}%/day` : ""}{item.reconstructed ? " · loaded from contract" : ""}</small></div>
           <b className="db-pay-amount">{item.type === "invested" ? "−" : "+"}${money(item.amount)}</b>
-          <a href={TX_EXPLORER + item.transactionHash} target="_blank" rel="noreferrer" aria-label="View transaction on BscScan"><ExternalLink size={14}/></a>
+          {item.transactionHash ? <a href={TX_EXPLORER + item.transactionHash} target="_blank" rel="noreferrer" aria-label="View transaction on BscScan"><ExternalLink size={14}/></a> : <span/>}
         </div>)}</div>}
       {roiHistory.data.length > roiHistoryShown && <button className="db-btn glass full" onClick={() => setRoiHistoryShown(current => current + 30)}>Load more ({(roiHistory.data.length - roiHistoryShown).toLocaleString()} remaining)</button>}
-      {roiHistory.data.length > 0 && <p className="db-fine">Showing {Math.min(roiHistoryShown, roiHistory.data.length).toLocaleString()} of {roiHistory.data.length.toLocaleString()} on-chain ROI activities.</p>}
+      {roiHistory.data.length > 0 && <p className="db-fine">Showing {Math.min(roiHistoryShown, roiHistory.data.length).toLocaleString()} of {roiHistory.data.length.toLocaleString()} {roiHistory.data.partial ? "contract positions" : "on-chain ROI activities"}.</p>}
     </section>}
     <section className="db-card db-rules"><div className="db-card-head"><div><span className="db-eyebrow">ROI rules</span><h2>Income limits and timing</h2></div></div><div className="db-rule-grid">
       <div><b>2× personal payout</b><span>Each ROI position stops after paying twice its deposited principal.</span></div>
