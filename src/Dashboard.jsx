@@ -665,8 +665,8 @@ export default function Dashboard(props) {
     </div>
     {team.data?.truncated && <p className="db-fine">Showing {teamMembers.length.toLocaleString()} members. Larger teams are cut off here to keep the page fast.</p>}
     <p className="db-fine">Level 1 shows your direct referrals. The other levels show where indirect team members are placed.</p>
-    <p className="db-fine">ROI-on-ROI levels use 50:50 matched deposits from your complete Organizations A and B. {roiQualification
-      ? <>Qualifying business: ${money(Number(ethers.formatUnits(roiQualification.organizationA, tokenDecimals)))} in A and ${money(Number(ethers.formatUnits(roiQualification.organizationB, tokenDecimals)))} in B.</>
+    <p className="db-fine">ROI-on-ROI levels use 50:50 matched deposits from personally sponsored members in Organizations A and B. {roiQualification
+      ? <>Qualifying direct business: ${money(Number(ethers.formatUnits(roiQualification.organizationA, tokenDecimals)))} in A and ${money(Number(ethers.formatUnits(roiQualification.organizationB, tokenDecimals)))} in B.</>
       : "Level status is currently unavailable."}</p>
   </section>;
 
@@ -687,17 +687,20 @@ export default function Dashboard(props) {
   </>;
 
   const unlockedRoiLevel = Number(roiQualification?.level || 0);
+  const directLevelA = roiQualification ? Number(ethers.formatUnits(roiQualification.organizationA, tokenDecimals)) : 0;
+  const directLevelB = roiQualification ? Number(ethers.formatUnits(roiQualification.organizationB, tokenDecimals)) : 0;
+  const balancedDirectBusiness = Math.min(directLevelA, directLevelB) * 2;
   const levelBusinessView = <>
     <section className="db-income-hero">
       <div className="db-income-main">
         <span className="db-label"><BriefcaseBusiness size={14}/> ROI-on-ROI qualification</span>
         <strong className="db-hero-value">Level {unlockedRoiLevel || "–"}</strong>
-        <p>Levels unlock from 50:50 matched business across your complete Organizations A and B.</p>
+        <p>Levels unlock from 50:50 matched deposits made by your personally sponsored members in Organizations A and B.</p>
       </div>
       <div className="db-income-stats">
-        <div><span>Organization A</span><b>${money(aBusiness, 0)}</b></div>
-        <div><span>Organization B</span><b>${money(bBusiness, 0)}</b></div>
-        <div><span>Balanced business</span><b>${money(balanced, 0)}</b></div>
+        <div><span>Direct business A</span><b>${money(directLevelA, 0)}</b></div>
+        <div><span>Direct business B</span><b>${money(directLevelB, 0)}</b></div>
+        <div><span>Balanced direct business</span><b>${money(balancedDirectBusiness, 0)}</b></div>
         <div><span>Levels unlocked</span><b>{unlockedRoiLevel}/15</b></div>
       </div>
     </section>
@@ -707,7 +710,7 @@ export default function Dashboard(props) {
         <div><span className="db-eyebrow">Business by level</span><h2>Level qualification and team deposits</h2></div>
         <button className="db-link-btn" onClick={fetchTeam} disabled={team.status === "loading"}>{team.status === "loading" ? <><Loader2 size={14} className="db-spin"/> Loading</> : <><RefreshCw size={14}/> Refresh</>}</button>
       </div>
-      <p className="db-muted">“Level business” shows deposits made by members placed at that depth. Unlocking uses the full A/B organization totals shown above.</p>
+      <p className="db-muted">“Level business” shows deposits made by members placed at that depth. Unlocking uses only the balanced direct A/B business shown above; indirect deposits do not unlock levels.</p>
       {team.status === "error" && <p className="db-inline-warn"><CircleAlert size={14}/> {team.error} <button onClick={fetchTeam}>Try again</button></p>}
       <div className="db-level-business-table" role="table" aria-label="ROI-on-ROI business and qualification by level">
         <div className="db-level-business-row head" role="row"><span>Level</span><span>Rate</span><span>Level business</span><span>Org A</span><span>Org B</span><span>Required</span><span>Status</span></div>
