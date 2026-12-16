@@ -24,6 +24,7 @@ const salaryTiers = [
   { need: 10000, pay: 250 }, { need: 20000, pay: 500 }, { need: 50000, pay: 1250 },
   { need: 100000, pay: 2500 }, { need: 250000, pay: 6250 }
 ];
+const levelRequiredBusiness = (level) => level <= 3 ? 100 : level <= 7 ? 400 : level <= 11 ? 1200 : 2700;
 const cumulativeSalaryPay = (rank) => salaryTiers.slice(0, rank).reduce((sum, tier) => sum + tier.pay, 0);
 
 const money = (value, digits = 2) => Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -88,7 +89,7 @@ export default function Dashboard(props) {
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState("");
   const [showQr, setShowQr] = useState(false);
-  // Team tree (direct members and members per level), loaded when the Team tab is opened.
+  // Team tree, loaded for the team and level-business screens.
   const [team, setTeam] = useState({ status: "idle", data: null, error: "" });
   const [openLevel, setOpenLevel] = useState(null);
   const fetchTeam = async () => {
@@ -98,7 +99,7 @@ export default function Dashboard(props) {
     catch { setTeam(current => ({ status: "error", data: current.data, error: "Couldn't load your team right now. Check your connection and try again." })); }
   };
   useEffect(() => {
-    if (section === "team" && data.member?.registered) fetchTeam();
+    if ((section === "team" || section === "levels") && data.member?.registered) fetchTeam();
   }, [section, account, data.member?.registered]);
   // ROI-on-ROI income (totals per level and payment history), loaded when its tab is opened.
   const [income, setIncome] = useState({ status: "idle", data: null, error: "" });
@@ -247,7 +248,7 @@ export default function Dashboard(props) {
   const stepsDone = steps.filter(step => step.done).length;
   const nextStep = steps.find(step => !step.done);
 
-  const doRefresh = async () => { setRefreshing(true); try { await refresh?.(); if (section === "team") await fetchTeam(); if (section === "income") await fetchIncome(); if (section === "roi") await fetchRoiHistory(); } finally { setTimeout(() => setRefreshing(false), 400); } };
+  const doRefresh = async () => { setRefreshing(true); try { await refresh?.(); if (section === "team" || section === "levels") await fetchTeam(); if (section === "income") await fetchIncome(); if (section === "roi") await fetchRoiHistory(); } finally { setTimeout(() => setRefreshing(false), 400); } };
   const copy = async (text, key) => { try { await navigator.clipboard.writeText(text); setCopied(key); setTimeout(() => setCopied(""), 1800); } catch {} };
   const shareText = "Join my team on Vantex Capital:";
   const nativeShare = async () => { try { await navigator.share({ title: "Vantex Capital", text: shareText, url: referralLink }); } catch {} };
@@ -259,9 +260,10 @@ export default function Dashboard(props) {
     ["compound", Repeat, "Compound plans"],
     ["salary", Crown, "Salary"],
     ["team", Network, "My team"],
+    ["levels", BriefcaseBusiness, "Level business"],
     ["income", Layers, "Referral rewards"]
   ];
-  const titles = { overview: "Dashboard", roi: "ROI plans", compound: "Compound plans", salary: "Salary", team: "My team", income: "Referral rewards" };
+  const titles = { overview: "Dashboard", roi: "ROI plans", compound: "Compound plans", salary: "Salary", team: "My team", levels: "Level business", income: "Referral rewards" };
 
   // ---------- Reusable blocks ----------
   const ClaimCard = <section className="db-hero">
@@ -663,9 +665,9 @@ export default function Dashboard(props) {
     </div>
     {team.data?.truncated && <p className="db-fine">Showing {teamMembers.length.toLocaleString()} members. Larger teams are cut off here to keep the page fast.</p>}
     <p className="db-fine">Level 1 shows your direct referrals. The other levels show where indirect team members are placed.</p>
-    <p className="db-fine">ROI-on-ROI levels use 50:50 matched deposits from people who joined with your invite. {roiQualification
-      ? <>Qualifying deposits: ${money(Number(ethers.formatUnits(roiQualification.organizationA, tokenDecimals)))} in A and ${money(Number(ethers.formatUnits(roiQualification.organizationB, tokenDecimals)))} in B.</>
-      : "Direct-referral level status is currently unavailable."}</p>
+    <p className="db-fine">ROI-on-ROI levels use 50:50 matched deposits from your complete Organizations A and B. {roiQualification
+      ? <>Qualifying business: ${money(Number(ethers.formatUnits(roiQualification.organizationA, tokenDecimals)))} in A and ${money(Number(ethers.formatUnits(roiQualification.organizationB, tokenDecimals)))} in B.</>
+      : "Level status is currently unavailable."}</p>
   </section>;
 
   const teamView = <>
@@ -682,6 +684,55 @@ export default function Dashboard(props) {
       <div><span className="db-eyebrow">Your sponsor</span><b>{member.referrer === ethers.ZeroAddress ? "Root account" : short(member.referrer)}</b></div>
       {member.referrer !== ethers.ZeroAddress && <a className="db-link-btn" href={EXPLORER + member.referrer} target="_blank" rel="noreferrer">View <ExternalLink size={13}/></a>}
     </section>}
+  </>;
+
+  const unlockedRoiLevel = Number(roiQualification?.level || 0);
+  const levelBusinessView = <>
+    <section className="db-income-hero">
+      <div className="db-income-main">
+        <span className="db-label"><BriefcaseBusiness size={14}/> ROI-on-ROI qualification</span>
+        <strong className="db-hero-value">Level {unlockedRoiLevel || "–"}</strong>
+        <p>Levels unlock from 50:50 matched business across your complete Organizations A and B.</p>
+      </div>
+      <div className="db-income-stats">
+        <div><span>Organization A</span><b>${money(aBusiness, 0)}</b></div>
+        <div><span>Organization B</span><b>${money(bBusiness, 0)}</b></div>
+        <div><span>Balanced business</span><b>${money(balanced, 0)}</b></div>
+        <div><span>Levels unlocked</span><b>{unlockedRoiLevel}/15</b></div>
+      </div>
+    </section>
+
+    <section className="db-card">
+      <div className="db-card-head">
+        <div><span className="db-eyebrow">Business by level</span><h2>Level qualification and team deposits</h2></div>
+        <button className="db-link-btn" onClick={fetchTeam} disabled={team.status === "loading"}>{team.status === "loading" ? <><Loader2 size={14} className="db-spin"/> Loading</> : <><RefreshCw size={14}/> Refresh</>}</button>
+      </div>
+      <p className="db-muted">“Level business” shows deposits made by members placed at that depth. Unlocking uses the full A/B organization totals shown above.</p>
+      {team.status === "error" && <p className="db-inline-warn"><CircleAlert size={14}/> {team.error} <button onClick={fetchTeam}>Try again</button></p>}
+      <div className="db-level-business-table" role="table" aria-label="ROI-on-ROI business and qualification by level">
+        <div className="db-level-business-row head" role="row"><span>Level</span><span>Rate</span><span>Level business</span><span>Org A</span><span>Org B</span><span>Required</span><span>Status</span></div>
+        {Array.from({ length: 15 }, (_, index) => {
+          const level = index + 1;
+          const rows = placementLevels[index] || [];
+          const levelA = rows.filter(member => member.side === 0).reduce((sum, member) => sum + member.deposit, 0);
+          const levelB = rows.filter(member => member.side === 1).reduce((sum, member) => sum + member.deposit, 0);
+          const requiredBusiness = levelRequiredBusiness(level);
+          const requiredEach = requiredBusiness / 2;
+          const unlocked = level <= unlockedRoiLevel;
+          return <div className={`db-level-business-row ${unlocked ? "unlocked" : ""}`} role="row" key={level}>
+            <span><b>L{level}</b></span>
+            <span>{levels[index]}%</span>
+            <span><b>${money(levelA + levelB, 0)}</b></span>
+            <span>${money(levelA, 0)}</span>
+            <span>${money(levelB, 0)}</span>
+            <span>${requiredEach.toLocaleString()} each</span>
+            <span className={unlocked ? "on" : "off"}>{unlocked ? <Unlock size={12}/> : <Lock size={12}/>} {unlocked ? "Unlocked" : "Locked"}</span>
+          </div>;
+        })}
+      </div>
+      {team.data?.truncated && <p className="db-fine">The level-business list is based on the first {teamMembers.length.toLocaleString()} loaded members; on-chain A/B qualification totals remain complete.</p>}
+      <p className="db-fine">Unlock groups: Levels 1–3 need $50 in each organization; Levels 1–7 need $200 each; Levels 1–11 need $600 each; all 15 levels need $1,350 each.</p>
+    </section>
   </>;
 
   const CompoundPlansCard = <section className="db-card db-cplans">
@@ -839,7 +890,7 @@ export default function Dashboard(props) {
     </section>
   </>;
 
-  const views = { overview, roi: roiView, compound: compoundView, salary: salaryView, team: teamView, income: income_ };
+  const views = { overview, roi: roiView, compound: compoundView, salary: salaryView, team: teamView, levels: levelBusinessView, income: income_ };
 
   return <div className="db">
     <aside className="db-sidebar">

@@ -536,27 +536,11 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         return level;
     }
 
-    /// @notice Direct referrals' own deposits by placement organization, and the level they unlock.
+    /// @notice Full-team deposits in Organizations A and B, and the ROI-on-ROI level they unlock.
     function roiLevelQualification(address account) public view returns (uint256 organizationA, uint256 organizationB, uint8 level) {
-        address legA = directLeg[account][Leg.A];
-        address legB = directLeg[account][Leg.B];
-        // Members registered before sponsor tracking use their placement parent as their sponsor.
-        if (sponsorOf[legA] == address(0)) organizationA = members[legA].personalBusiness;
-        if (sponsorOf[legB] == address(0)) organizationB = members[legB].personalBusiness;
-
-        address[] storage referrals = _directReferrals[account];
-        for (uint256 i; i < referrals.length; ++i) {
-            address referral = referrals[i];
-            uint256 deposited = members[referral].personalBusiness;
-            if (deposited == 0) continue;
-            // For spillover, find the first placement below the sponsor to identify the branch.
-            address branch = referral;
-            while (branch != address(0) && members[branch].referrer != account) branch = members[branch].referrer;
-            if (branch == address(0)) continue;
-            if (branch == legA) organizationA += deposited;
-            else if (branch == legB) organizationB += deposited;
-        }
-
+        Member storage member = members[account];
+        organizationA = member.legABusiness;
+        organizationB = member.legBBusiness;
         level = _levelForBusiness(_matchedBusiness(organizationA, organizationB));
     }
 

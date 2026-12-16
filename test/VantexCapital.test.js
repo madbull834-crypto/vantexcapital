@@ -467,7 +467,7 @@ describe("VantexCapital", function () {
 
     expect(await vantex.balancedBusiness(owner.address)).to.equal(usdt(1000));
     expect((await vantex.members(owner.address)).salaryRank).to.equal(1);
-    expect(await vantex.roiLevelQualification(owner.address)).to.deep.equal([0n, 0n, 0n]);
+    expect(await vantex.roiLevelQualification(owner.address)).to.deep.equal([usdt(500), usdt(500), 7n]);
   });
 
   it("pays the Level 1 rate to a qualified direct sponsor", async function () {
@@ -512,7 +512,7 @@ describe("VantexCapital", function () {
     }
   });
 
-  it("unlocks levels with matched direct-referral deposits, including spillover in the correct leg", async function () {
+  it("unlocks levels with matched full-organization deposits, including spillover in the correct leg", async function () {
     const { owner, alice, bob, carol, vantex } = await fixture();
     await vantex.connect(alice).register(owner.address, 0, 0);
     await vantex.connect(bob).register(owner.address, 1, 0);
@@ -524,7 +524,7 @@ describe("VantexCapital", function () {
     await vantex.connect(carol).invest(usdt(25), 0);
     expect(await vantex.balancedBusiness(owner.address)).to.equal(usdt(100));
     expect(await vantex.roiLevelQualification(owner.address)).to.deep.equal([usdt(50), usdt(50), 3n]);
-    expect(await vantex.roiLevelQualification(bob.address)).to.deep.equal([0n, 0n, 0n]);
+    expect(await vantex.roiLevelQualification(bob.address)).to.deep.equal([0n, usdt(25), 0n]);
     expect(await vantex.qualifiedLevel(owner.address)).to.equal(3);
 
     // Levels 4-7 require another $300, making $400 cumulative ($200 per organization).

@@ -5,7 +5,7 @@ Full-stack EVM implementation of the supplied Vantex Capital brochure: a Solidit
 ## Included rules
 
 - Four amount-bound ROI packages. Package rates are 0.50%, 0.55%, 0.60%, and 0.65%; each pays the same percentage again as returned capital. Total Monday–Friday payouts are therefore 1.00%, 1.10%, 1.20%, and 1.30% per earning day. Each position stops at exactly 2× the deposited principal, completing in approximately 200, 182, 167, and 154 earning days.
-- ROI-on-ROI commissions apply to claimed ROI. Direct referrals pay 10% to their inviting sponsor at Level 1, including spillover referrals. Indirect commissions follow placement depth and use the rates for Levels 2–15. Each level must be unlocked when the claim is submitted. ROI-mode referral earnings share the existing 3× deposit cap.
+- ROI-on-ROI commissions apply to claimed ROI. Direct referrals pay 10% to their inviting sponsor at Level 1, including spillover referrals. Indirect commissions follow placement depth and use the rates for Levels 2–15. Level groups unlock from 50:50 matched deposits across the member's complete Organizations A and B, using the same propagated team business as salary. Each level must be unlocked when the claim is submitted. ROI-mode referral earnings share the existing 3× deposit cap.
 - Registration supports `ROI` mode for claimable rewards or `Auto Compound` mode. The permissionless automation entry point processes an opted-in member at most once per Monday–Friday UTC day; an external keeper must submit that daily transaction.
 - Team deposits continue to propagate through the binary A/B organization for salary qualification.
 - Binary A/B registration with selectable 60/40 or 40/60 volume normalization.
@@ -49,7 +49,7 @@ To upgrade the implementation while preserving proxy state, set `VANTEX_PROXY_AD
 ### Current BSC Mainnet contracts
 
 - Vantex UUPS proxy: `0x7deA6E17842011A71948B415f66d07bB5317331F`
-- Implementation: `0x085E76feB9643253250EcC9b9A71d00035C4aF3f`
+- Implementation: `0xDC437aE00700487F1F04ea20cc844E48457D186f`
 - Payment token (USDT): `0x55d398326f99059fF775485246999027B3197955`
 - Treasury: `0x9eea22e760d5d01e3badf8dc764eff8175982570`
 - Owner: `0x8c660f7A2005b901E4b5fbfD487954FB368e1a7a`
@@ -69,6 +69,7 @@ To upgrade the implementation while preserving proxy state, set `VANTEX_PROXY_AD
 - Seven-member 2,264 USDT no-transfer import: `0xa5d197c4ea6c16476d0775709582af43b6a88d0ca115f7aced82f6d83dec3044`
 - Fresh-business-per-rank salary upgrade transaction: `0x1c4837c67f39e460aa07f0b04bc2e8017f7da799eae7c1a60a3e78faf4b22685`
 - Incremental-threshold salary correction transaction: `0x92a606f369deac0383dcab21520ca852bb2bfb956fe31965e745ae388633475a`
+- Full-organization ROI-level qualification upgrade transaction: `0x61c672c1c46672781024c4017188d0b19c2f87efaaff97cd9a1ae7ab74207c5d`
 - Recorded total deposited after both imports: `4,675 USDT`
 - Sponsor-root reactivation implementation transaction: `0xcdcb304d1424fd59094e5f10f98d3c67af36d3ef9d92893c0b0a5ce1b011fbcc`
 - Sponsor-root reactivation transaction: `0x2bbf8c63d507521d427b80f1f71f0c87eaec3696d1ea15dd4d8d4460e04bb68a`
