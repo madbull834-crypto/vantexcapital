@@ -261,9 +261,9 @@ export default function Dashboard(props) {
     ["salary", Crown, "Salary"],
     ["team", Network, "My team"],
     ["levels", BriefcaseBusiness, "Level business"],
-    ["income", Layers, "Referral rewards"]
+    ["income", Layers, "ROI-to-ROI history"]
   ];
-  const titles = { overview: "Dashboard", roi: "ROI plans", compound: "Compound plans", salary: "Salary", team: "My team", levels: "Level business", income: "Referral rewards" };
+  const titles = { overview: "Dashboard", roi: "ROI plans", compound: "Compound plans", salary: "Salary", team: "My team", levels: "Level business", income: "ROI-to-ROI history" };
 
   // ---------- Reusable blocks ----------
   const ClaimCard = <section className="db-hero">
@@ -864,7 +864,7 @@ export default function Dashboard(props) {
 
     <section className="db-card">
       <div className="db-card-head">
-        <div><span className="db-eyebrow">History</span><h2>{incomeLevel ? `Level ${incomeLevel} payments` : "All payments"}</h2></div>
+        <div><span className="db-eyebrow">On-chain payment history</span><h2>{incomeLevel ? `Level ${incomeLevel} ROI-to-ROI payments` : "All ROI-to-ROI payments"}</h2></div>
         <select className="db-select" value={incomeLevel} onChange={event => { setIncomeLevel(Number(event.target.value)); setIncomeShown(30); }} aria-label="Filter by level">
           <option value={0}>All levels</option>
           {levelIncome.map((l, index) => <option key={index} value={index + 1}>Level {index + 1}{l.payments ? ` (${l.payments})` : ""}</option>)}
@@ -882,14 +882,15 @@ export default function Dashboard(props) {
               <div className="db-pay-day"><span>{group.heading}</span><b>+${money(group.items.reduce((sum, p) => sum + p.amount, 0))}</b></div>
               {group.items.map(p => <div key={p.id} className="db-pay-row">
                 <span className="db-pay-level">L{p.level}</span>
-                <div className="db-pay-from"><b>From {short(p.source)}</b><small>{timeLabel(p.paidAt)} · {levels[p.level - 1]}% of their ROI</small></div>
-                <a href={EXPLORER + p.source} target="_blank" rel="noreferrer" aria-label="View member on BscScan"><ExternalLink size={13}/></a>
+                <div className="db-pay-from"><b>Paid from {short(p.source)}'s ROI claim</b><small>{timeLabel(p.paidAt)} · Level {p.level} · {levels[p.level - 1]}% rate · sent to your wallet</small></div>
+                <a href={p.transactionHash ? TX_EXPLORER + p.transactionHash : EXPLORER + p.source} target="_blank" rel="noreferrer" aria-label={p.transactionHash ? "View payment transaction on BscScan" : "View source member on BscScan"}><ExternalLink size={13}/></a>
                 <b className="db-pay-amount">+${money(p.amount, p.amount < 0.01 ? 4 : 2)}</b>
               </div>)}
             </div>)}
             {filteredPayments.length > incomeShown && <button className="db-btn glass full" onClick={() => setIncomeShown(n => n + 30)}>Show more ({filteredPayments.length - incomeShown} left)</button>}
             {incomeData?.truncated && filteredPayments.length <= incomeShown && <p className="db-fine">Showing your latest {payments.length.toLocaleString()} payments. Older ones are included in the level totals above.</p>}
           </div>}
+      <p className="db-fine">Each record is stored by the smart contract when an unlocked level payment is transferred. ROI-to-ROI rewards are automatic—there is no separate claim button.</p>
     </section>
   </>;
 

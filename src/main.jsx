@@ -349,6 +349,7 @@ function App() {
         paidAt: Number(stamps.get(log.blockNumber)),
         level: Number(event.args.level),
         source: event.args.source,
+        transactionHash: log.transactionHash,
         legacy: true
       };
     });
