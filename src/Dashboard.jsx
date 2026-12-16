@@ -231,6 +231,13 @@ export default function Dashboard(props) {
   const salaryAvailable = salaryClaimable * salaryPay;
   const salaryCycleEarned = salaryClaims * salaryPay;
   const salaryCycleMaximum = salaryPay * 6;
+  const roiToRoiTotal = Number(data.referralEarnings || 0);
+  const roiToRoiPayments = Number(data.referralPaymentCount || 0);
+  const roiToRoiLevel = Number(data.roiQualification?.level || 0);
+  const directBusinessA = data.roiQualification ? Number(ethers.formatUnits(data.roiQualification.organizationA, tokenDecimals)) : 0;
+  const directBusinessB = data.roiQualification ? Number(ethers.formatUnits(data.roiQualification.organizationB, tokenDecimals)) : 0;
+  const personalBusiness = member ? Number(ethers.formatUnits(member.personalBusiness, tokenDecimals)) : 0;
+  const roiToRoiCapacity = personalBusiness * 3;
   const hasDirect = data.directA !== ethers.ZeroAddress || data.directB !== ethers.ZeroAddress;
   const earningToday = isEarningDay(now);
   const compoundMode = registered ? data.rewardMode === 1 : registrationMode === 1;
@@ -395,6 +402,22 @@ export default function Dashboard(props) {
     <p className="db-fine">Each rank requires additional business in both A and B. Earlier rank requirements are deducted once, while volume above them remains progress toward the next rank.</p>
   </section>;
 
+  const RoiToRoiCard = <section className="db-card db-level-income-card">
+    <div className="db-card-head">
+      <div><span className="db-eyebrow">ROI-to-ROI income</span><h2>Level rewards received</h2></div>
+      <Layers size={22} className="db-gold"/>
+    </div>
+    <strong className="db-card-value">${money(roiToRoiTotal)}</strong>
+    <p className="db-muted">Automatically paid to your wallet when eligible team members claim ROI.</p>
+    <div className="db-salary-row">
+      <div><span>Payments</span><b>{roiToRoiPayments}</b><small>recorded on-chain</small></div>
+      <div><span>Levels unlocked</span><b>{roiToRoiLevel}/15</b><small>balanced direct business</small></div>
+      <div><span>ROI-mode capacity</span><b>{data.rewardMode === 0 ? `$${money(roiToRoiCapacity, 0)}` : "Not capped"}</b><small>{data.rewardMode === 0 ? `$${money(Math.max(0, roiToRoiCapacity - roiToRoiTotal), 0)} remaining` : "3× rule applies only in ROI mode"}</small></div>
+    </div>
+    <div className="db-kv"><span>Qualifying direct business</span><b>A ${money(directBusinessA, 0)} · B ${money(directBusinessB, 0)}</b></div>
+    <button className="db-btn glass full" onClick={() => setSection("income")}><Layers size={16}/> View ROI-to-ROI history <ArrowUpRight size={14}/></button>
+  </section>;
+
   // ---------- Views ----------
   const overview = <>
     {registered && stepsDone < steps.length && <section className="db-card db-onboard">
@@ -425,6 +448,7 @@ export default function Dashboard(props) {
       {InvestCard}
     </div>
     <div className="db-grid even">{TeamVolumeCard}{SalaryCard}</div>
+    {registered && RoiToRoiCard}
   </>;
 
   const portfolio = <div className="db-grid">

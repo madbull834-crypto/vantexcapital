@@ -217,14 +217,15 @@ function App() {
       const reader = new ethers.Contract(CONTRACT_ADDRESS, VANTEX_ABI, activeProvider);
       const token = new ethers.Contract(TOKEN_ADDRESS, TOKEN_ABI, activeProvider);
       const referralTotalPromise = reader.referralEarnings(activeAccount).catch(() => 0n);
+      const referralPaymentCountPromise = reader.referralPaymentCount(activeAccount).catch(() => 0n);
       const rewardModePromise = reader.rewardMode(activeAccount).catch(() => 0n);
       const salaryRankPromise = reader.currentSalaryRank(activeAccount).catch(() => null);
       const salaryQualificationPromise = reader.salaryQualification(activeAccount).catch(() => null);
       // Older proxy deployments do not have roiDetailsOf yet, so keep positionsOf as a safe fallback.
       const roiDetailsPromise = reader.roiDetailsOf(activeAccount).catch(() => []);
-      const [member, pending, business, referralTotal, memberRewardMode, effectiveSalaryRank, salaryQualificationRaw, roiQualification, positions, roiDetails, balance, directA, directB, gas] = await Promise.all([
+      const [member, pending, business, referralTotal, referralPaymentCount, memberRewardMode, effectiveSalaryRank, salaryQualificationRaw, roiQualification, positions, roiDetails, balance, directA, directB, gas] = await Promise.all([
         reader.members(activeAccount), reader.pendingRoi(activeAccount), reader.balancedBusiness(activeAccount),
-        referralTotalPromise, rewardModePromise, salaryRankPromise, salaryQualificationPromise, reader.roiLevelQualification(activeAccount).catch(() => null), reader.positionsOf(activeAccount), roiDetailsPromise,
+        referralTotalPromise, referralPaymentCountPromise, rewardModePromise, salaryRankPromise, salaryQualificationPromise, reader.roiLevelQualification(activeAccount).catch(() => null), reader.positionsOf(activeAccount), roiDetailsPromise,
         token.balanceOf(activeAccount), reader.directLeg(activeAccount, 0), reader.directLeg(activeAccount, 1),
         activeProvider.getBalance(activeAccount).catch(() => null)
       ]);
@@ -235,7 +236,7 @@ function App() {
         nextRank: Number(salaryQualificationRaw.nextRank)
       } : null;
       if (member.registered) storage.clear();
-      setData({ member, gas, pending: ethers.formatUnits(pending, TOKEN_DECIMALS), business: ethers.formatUnits(business, TOKEN_DECIMALS), referralEarnings: ethers.formatUnits(referralTotal, TOKEN_DECIMALS), rewardMode: Number(memberRewardMode), salaryRank: effectiveSalaryRank === null ? null : Number(effectiveSalaryRank), salaryQualification, roiQualification, positions, roiDetails, balance: ethers.formatUnits(balance, TOKEN_DECIMALS), directA, directB });
+      setData({ member, gas, pending: ethers.formatUnits(pending, TOKEN_DECIMALS), business: ethers.formatUnits(business, TOKEN_DECIMALS), referralEarnings: ethers.formatUnits(referralTotal, TOKEN_DECIMALS), referralPaymentCount: Number(referralPaymentCount), rewardMode: Number(memberRewardMode), salaryRank: effectiveSalaryRank === null ? null : Number(effectiveSalaryRank), salaryQualification, roiQualification, positions, roiDetails, balance: ethers.formatUnits(balance, TOKEN_DECIMALS), directA, directB });
       if (!member.registered) {
         setPlacementReady(false);
         try {
