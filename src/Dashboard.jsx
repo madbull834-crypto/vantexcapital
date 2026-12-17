@@ -847,8 +847,8 @@ export default function Dashboard(props) {
       </div>
       <div className="db-hero-actions db-income-claim">
         <button className="db-btn gold" disabled={busy || claimBatchAmount < MIN_CLAIM || !roiToRoiSources.length} onClick={async () => { await transact("claimRoiToRoi", roiToRoiSources); await fetchIncome(); }}><ArrowDownToLine size={17}/> Claim ${money(claimBatchAmount, claimBatchAmount < 0.01 ? 4 : 2)} ROI-to-ROI</button>
-        <span className="db-claim-min">${MIN_CLAIM} minimum · claims up to 20 eligible team sources per transaction · you pay the BNB gas.</span>
-        {claimBatchAmount > 0 && claimBatchAmount < MIN_CLAIM && <span className="db-claim-min">${money(MIN_CLAIM - claimBatchAmount, 4)} more must accrue before you can claim.</span>}
+        <span className="db-claim-min">Minimum withdrawal: ${MIN_CLAIM}</span>
+        {claimBatchAmount > 0 && claimBatchAmount < MIN_CLAIM && <span className="db-claim-min">${money(MIN_CLAIM - claimBatchAmount, 4)} more needed to claim.</span>}
       </div>
       <div className="db-hero-glow"/>
     </section>
