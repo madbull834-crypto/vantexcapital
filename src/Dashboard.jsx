@@ -89,6 +89,7 @@ export default function Dashboard(props) {
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState("");
   const [showQr, setShowQr] = useState(false);
+  const [claimAmount, setClaimAmount] = useState("");
   // Team tree, loaded for the team and level-business screens.
   const [team, setTeam] = useState({ status: "idle", data: null, error: "" });
   const [openLevel, setOpenLevel] = useState(null);
@@ -198,6 +199,9 @@ export default function Dashboard(props) {
   // when the transaction contains no compound-position payout.
   const claimMinimumApplies = compoundPending <= 0;
   const canClaimPersonal = live.pendingLive > 0 && (!claimMinimumApplies || live.pendingLive >= MIN_CLAIM);
+  const requestedClaim = Number(claimAmount);
+  const partialClaimValid = Number.isFinite(requestedClaim) && requestedClaim >= MIN_CLAIM && requestedClaim <= live.pendingLive + 0.000001;
+  const maxClaimInput = () => setClaimAmount((Math.floor(live.pendingLive * 1_000_000) / 1_000_000).toFixed(6).replace(/0+$/, "").replace(/\.$/, ""));
   const roiPrincipal = roiRows.reduce((sum, row) => sum + row.principal, 0);
   const compoundPrincipal = compoundRows.reduce((sum, row) => sum + row.principal, 0);
   const roiClaimed = roiRows.reduce((sum, row) => sum + row.claimed, 0);
@@ -284,7 +288,7 @@ export default function Dashboard(props) {
         : registered ? "Create a position to start earning Monday–Friday rewards." : "Join and create a position to start earning."}</p>
     </div>
     <div className="db-hero-actions">
-      <button className="db-btn gold" disabled={busy || !account || !canClaimPersonal} onClick={() => transact("claimRoi")} title={claimMinimumApplies && live.pendingLive < MIN_CLAIM ? `Minimum claim is $${MIN_CLAIM}` : ""}><ArrowDownToLine size={17}/> Claim to wallet</button>
+      <button className="db-btn gold" disabled={busy || !account || !canClaimPersonal} onClick={() => transact("claimRoi", live.pendingLive.toFixed(6))} title={claimMinimumApplies && live.pendingLive < MIN_CLAIM ? `Minimum claim is $${MIN_CLAIM}` : ""}><ArrowDownToLine size={17}/> Claim to wallet</button>
       {account && registered && claimMinimumApplies && live.pendingLive > 0 && live.pendingLive < MIN_CLAIM && <span className="db-claim-min">Minimum claim is ${MIN_CLAIM} · ${money(Math.max(0, MIN_CLAIM - live.pendingLive))} to go.</span>}
     </div>
     <div className="db-hero-glow"/>
@@ -474,7 +478,12 @@ export default function Dashboard(props) {
         <div><span>Maximum payout</span><b>${money(roiCapacity)}</b></div>
       </div>
       <div className="db-hero-actions db-income-action">
-        <button className="db-btn gold" disabled={busy || !canClaimPersonal} onClick={() => transact("claimRoi")}><ArrowDownToLine size={17}/> Claim ${money(live.pendingLive)} total</button>
+        <div className="db-claim-entry">
+          <div className="db-amount"><span>$</span><input type="number" min={MIN_CLAIM} max={live.pendingLive} step="0.01" inputMode="decimal" placeholder={`Min ${MIN_CLAIM}`} value={claimAmount} onChange={event => setClaimAmount(event.target.value)} aria-label="ROI amount to claim"/><button onClick={maxClaimInput} disabled={live.pendingLive < MIN_CLAIM}>Max</button></div>
+          <button className="db-btn gold" disabled={busy || !partialClaimValid} onClick={async () => { await transact("claimRoi", claimAmount); setClaimAmount(""); }}><ArrowDownToLine size={17}/> Claim amount</button>
+        </div>
+        {claimAmount && requestedClaim > live.pendingLive + 0.000001 && <span className="db-claim-min">Maximum available is ${money(live.pendingLive, 4)}.</span>}
+        {claimAmount && requestedClaim < MIN_CLAIM && <span className="db-claim-min">Minimum claim is ${MIN_CLAIM}.</span>}
         {compoundPending > 0 && <span className="db-claim-min">The contract settles all positions together: ${money(roiPending)} ROI + ${money(compoundPending)} compound.</span>}
       </div>
       <div className="db-hero-glow"/>
@@ -530,7 +539,7 @@ export default function Dashboard(props) {
         <div><span>Already claimed</span><b>${money(compoundClaimed)}</b></div>
         <div><span>Full maturity value</span><b>${money(compoundMaturityValue)}</b></div>
       </div>
-      <div className="db-hero-actions db-income-action"><button className="db-btn gold" disabled={busy || compoundPending <= 0} onClick={() => transact("claimRoi")}><ArrowDownToLine size={17}/> Withdraw profit</button></div>
+      <div className="db-hero-actions db-income-action"><button className="db-btn gold" disabled={busy || compoundPending <= 0} onClick={() => transact("claimRoi", live.pendingLive.toFixed(6))}><ArrowDownToLine size={17}/> Withdraw profit</button></div>
       <div className="db-hero-glow"/>
     </section>
 
@@ -792,6 +801,8 @@ export default function Dashboard(props) {
   const incomeData = income.data;
   const incomeLoading = income.status === "loading" && !incomeData;
   const incomeTotal = incomeData ? incomeData.total : Number(data.referralEarnings || 0);
+  const pendingDirect = Number(incomeData?.pendingDirect || 0);
+  const roiToRoiSources = incomeData?.claimSources || [];
   const payments = incomeData?.payments || [];
   const levelIncome = Array.from({ length: 15 }, (_, i) => incomeData?.levels?.[i] || { total: 0, lastPaidAt: 0, payments: 0 });
   const trackedTotal = levelIncome.reduce((sum, l) => sum + l.total, 0);
@@ -817,20 +828,24 @@ export default function Dashboard(props) {
   }, []);
   const historySupported = incomeData ? incomeData.supported : true;
 
-  const income_ = !registered ? <section className="db-card"><div className="db-empty"><Layers size={30}/><b>Join to earn ROI on ROI</b><span>Referral rewards are paid when eligible team members claim ROI.</span><button className="db-btn gold small" onClick={openRegistration}>Join now</button></div></section> : <>
+  const income_ = !registered ? <section className="db-card"><div className="db-empty"><Layers size={30}/><b>Join to earn ROI on ROI</b><span>Referral rewards accrue with eligible team ROI.</span><button className="db-btn gold small" onClick={openRegistration}>Join now</button></div></section> : <>
     <section className="db-income-hero">
       <div className="db-income-main">
         <span className="db-label"><Layers size={14}/> Total ROI on ROI earned</span>
         <strong className="db-hero-value">${money(incomeTotal)}</strong>
         <p>{lastPayment
           ? <>Last paid <b>${money(lastPayment.amount)}</b> from {lastPayment.level === 1 ? "a direct referral" : `Level ${lastPayment.level}`} · {ago(lastPayment.paidAt, now)}</>
-          : incomeTotal > 0 ? "Paid straight to your wallet when a direct referral claims or compounds." : "You'll earn here when one of your direct referrals claims or compounds profit."}</p>
+          : incomeTotal > 0 ? "Paid ROI-to-ROI is shown here; newly accrued income can be claimed below." : "ROI-to-ROI accrues with your qualified referrals and can be claimed without waiting for them."}</p>
       </div>
       <div className="db-income-stats">
         <div><span>Today</span><b>${money(earnedToday)}</b></div>
         <div><span>Last 7 days</span><b>${money(earned7)}</b></div>
         <div><span>Last 30 days</span><b>${money(earned30)}</b></div>
         <div><span>Direct rate</span><b>10%</b></div>
+      </div>
+      <div className="db-hero-actions db-income-claim">
+        <button className="db-btn gold" disabled={busy || pendingDirect <= 0 || !roiToRoiSources.length} onClick={async () => { await transact("claimRoiToRoi", roiToRoiSources); await fetchIncome(); }}><ArrowDownToLine size={17}/> Claim ${money(pendingDirect, pendingDirect < 0.01 ? 4 : 2)} ROI-to-ROI</button>
+        <span className="db-claim-min">You submit this transaction and pay the BNB gas. Your referrals do not need to claim first.</span>
       </div>
       <div className="db-hero-glow"/>
     </section>
@@ -850,12 +865,13 @@ export default function Dashboard(props) {
             <span>{new Date(d.start * 1000).toLocaleDateString("en-US", { day: "numeric" })}</span>
           </div>)}
         </div>
-        <p className="db-fine">{chartMax ? "Tap or hover a bar to see that day's amount. Payments happen when a direct referral claims or compounds." : "No ROI on ROI in the last 14 days yet."}</p>
+        <p className="db-fine">{chartMax ? "Tap or hover a bar to see that day's paid amount." : pendingDirect > 0 ? `$${money(pendingDirect)} is available to claim now.` : "No paid ROI on ROI in the last 14 days yet."}</p>
       </section>
 
       <section className="db-card">
         <div className="db-card-head"><div><span className="db-eyebrow">How it works</span><h2>Where it comes from</h2></div></div>
         <div className="db-kv"><span>Direct referral earnings</span><b>${money(levelIncome[0].total)}</b></div>
+        <div className="db-kv"><span>Available to claim</span><b>${money(pendingDirect, pendingDirect < 0.01 ? 4 : 2)}</b></div>
         <div className="db-kv"><span>Payments received</span><b>{(incomeData?.count || 0).toLocaleString()}</b></div>
         <div className="db-kv"><span>Reward source</span><b>Unlocked Levels 1–15</b></div>
         {untracked > 0.000001 && <div className="db-kv"><span>Earned before history tracking</span><b>${money(untracked)}</b></div>}
@@ -869,21 +885,21 @@ export default function Dashboard(props) {
         <button className="db-link-btn" onClick={fetchIncome} disabled={income.status === "loading"}>{income.status === "loading" ? <><Loader2 size={14} className="db-spin"/> Loading</> : <><RefreshCw size={14}/> Refresh</>}</button>
       </div>
       <div className="db-income-table" role="table" aria-label="ROI on ROI earnings per level">
-        <div className="db-income-row head" role="row"><span>Source</span><span>Rate</span><span>Earned</span><span>Payments</span><span>Last paid</span></div>
+        <div className="db-income-row head" role="row"><span>Source</span><span>Rate</span><span>Paid / available</span><span>Payments</span><span>Last paid</span></div>
         {levelIncome.map((l, index) => {
           const share = trackedTotal ? l.total / trackedTotal * 100 : 0;
           const active = incomeLevel === index + 1;
           return <button key={index} role="row" className={`db-income-row ${l.payments ? "has" : "empty"} ${active ? "active" : ""}`} disabled={!l.payments} onClick={() => { setIncomeLevel(active ? 0 : index + 1); setIncomeShown(30); }} title={l.payments ? "Show this level's payments" : ""}>
             <span className={index < Number(roiQualification?.level || 0) ? "on" : "off"}>{index < Number(roiQualification?.level || 0) ? <CircleCheck size={12}/> : <Lock size={12}/>} {index === 0 ? "Direct · L1" : `Level ${index + 1}`}</span>
             <span>{levels[index]}%</span>
-            <span className="db-income-earned"><b>{incomeLoading ? "…" : `$${money(l.total)}`}</b>{share > 0 && <i style={{ width: `${share}%` }}/>}</span>
+            <span className="db-income-earned"><b>{incomeLoading ? "…" : `$${money(l.total)}`}</b>{index === 0 && pendingDirect > 0 && <small>+${money(pendingDirect, pendingDirect < 0.01 ? 4 : 2)} available</small>}{share > 0 && <i style={{ width: `${share}%` }}/>}</span>
             <span>{l.payments || "–"}</span>
             <span>{l.lastPaidAt ? <>{dateLabel(l.lastPaidAt)}<small>{timeLabel(l.lastPaidAt)}</small></> : "–"}</span>
           </button>;
         })}
         <div className="db-income-row total" role="row"><span>Total</span><span/><span><b>${money(trackedTotal)}</b></span><span>{levelIncome.reduce((sum, l) => sum + l.payments, 0)}</span><span/></div>
       </div>
-      <p className="db-fine">A level pays only when it is unlocked at the time the team member claims ROI.</p>
+      <p className="db-fine">A level must be unlocked when ROI-to-ROI is settled. You can claim accrued income yourself; a referral's personal claim also settles any remaining amount automatically.</p>
     </section>
 
     <section className="db-card">
@@ -898,7 +914,7 @@ export default function Dashboard(props) {
       {incomeLoading ? <div className="db-direct-list">{[0, 1, 2].map(i => <div key={i} className="db-direct-row skeleton"/>)}</div>
         : !filteredPayments.length ? <div className="db-direct-empty">
             <span className="db-slot-empty"><Layers size={18}/></span>
-            <div><b>{incomeLevel ? `No payments from this source yet` : incomeTotal > 0 ? "Payment details couldn't be loaded" : "No ROI on ROI payments yet"}</b><small>{!incomeLevel && incomeTotal > 0 ? `Your $${money(incomeTotal)} total is correct; the list of individual payments will appear after a refresh.` : "Payments appear when a direct referral claims or compounds."}</small></div>
+            <div><b>{incomeLevel ? `No payments from this source yet` : incomeTotal > 0 ? "Payment details couldn't be loaded" : "No ROI on ROI payments yet"}</b><small>{!incomeLevel && incomeTotal > 0 ? `Your $${money(incomeTotal)} total is correct; the list of individual payments will appear after a refresh.` : pendingDirect > 0 ? `You have $${money(pendingDirect)} available to claim.` : "Payments appear after accrued ROI-to-ROI is claimed."}</small></div>
             {incomeLevel > 0 && <button className="db-btn glass small" onClick={() => setIncomeLevel(0)}>Show all levels</button>}
           </div>
         : <div className="db-pay-list">
@@ -914,7 +930,7 @@ export default function Dashboard(props) {
             {filteredPayments.length > incomeShown && <button className="db-btn glass full" onClick={() => setIncomeShown(n => n + 30)}>Show more ({filteredPayments.length - incomeShown} left)</button>}
             {incomeData?.truncated && filteredPayments.length <= incomeShown && <p className="db-fine">Showing your latest {payments.length.toLocaleString()} payments. Older ones are included in the level totals above.</p>}
           </div>}
-      <p className="db-fine">Each record is stored by the smart contract when an unlocked level payment is transferred. ROI-to-ROI rewards are automatic—there is no separate claim button.</p>
+      <p className="db-fine">Each record is stored when an unlocked level payment is transferred. The earning wallet can claim accrued ROI-to-ROI and pays its own BNB gas.</p>
     </section>
   </>;
 

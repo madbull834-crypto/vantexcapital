@@ -29,6 +29,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
     uint32 private constant DAY = 1 days;
     uint32 private constant SALARY_CYCLE = 15 days;
     uint8 private constant MAX_REFERRAL_LEVEL = 15;
+    uint8 private constant MAX_REFERRAL_CLAIM_SOURCES = 20;
     uint8 public constant SALARY_RANKS = 8;
     /// @notice Smallest ROI claim to the wallet, in whole USDT. Compounding is not affected.
     uint256 public constant MIN_CLAIM_USD = 5;
@@ -185,6 +186,10 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     /// @dev Personal claim history recorded from the upgrade that introduced it onwards.
     mapping(address => RoiClaimPayment[]) private _roiClaims;
+
+    /// @dev Source profit already settled across its qualified uplines. Zero means uninitialized;
+    ///      otherwise the stored value is processed profit plus one.
+    mapping(address => uint256) private _referralProfitCheckpoints;
 
     error Paused();
     error InvalidAmount();
@@ -405,21 +410,27 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         emit RewardModeSet(msg.sender, mode);
     }
 
-    function claimRoi() external nonReentrant whenNotPaused returns (uint256 amount) {
+    function claimRoi(uint256 requestedAmount) external nonReentrant whenNotPaused returns (uint256 amount) {
         if (!members[msg.sender].registered || deactivated[msg.sender]) revert MemberDeactivated();
-        uint256 profit;
+        if (requestedAmount == 0) revert InvalidAmount();
+        uint256 claimedProfitBefore = _claimedProfit(msg.sender);
+        uint256 remaining = requestedAmount;
+        bool claimAll = requestedAmount == type(uint256).max;
         bool compoundClaim;
         Position[] storage positions = _positions[msg.sender];
-        for (uint256 i; i < positions.length; ++i) {
+        for (uint256 i; i < positions.length && (claimAll || remaining != 0); ++i) {
             Position storage position = positions[i];
             uint256 earned = _earned(position, block.timestamp);
             if (earned > position.claimed) {
-                amount += earned - position.claimed;
-                profit += _profitBetween(position, position.claimed, earned);
+                uint256 available = earned - position.claimed;
+                uint256 payout = claimAll || available <= remaining ? available : remaining;
+                amount += payout;
+                if (!claimAll) remaining -= payout;
                 if (position.plan >= Plan.Starter) compoundClaim = true;
-                position.claimed = uint128(earned);
+                position.claimed += uint128(payout);
             }
         }
+        if (!claimAll && amount != requestedAmount) revert InvalidAmount();
         if (amount == 0) revert NothingToClaim();
         // Compound profit is explicitly withdrawable continuously; ROI wallet claims retain $5 minimum.
         if (!compoundClaim && amount < MIN_CLAIM_USD * unit) revert BelowMinimumClaim(MIN_CLAIM_USD * unit);
@@ -428,7 +439,43 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         _roiClaims[msg.sender].push(RoiClaimPayment(uint128(amount), uint40(block.timestamp)));
         totalRewardsPaid += amount;
         emit RoiClaimed(msg.sender, amount);
-        _payReferralRoi(msg.sender, profit);
+        _settleReferralSource(msg.sender, claimedProfitBefore);
+    }
+
+    /// @notice Claims ROI-to-ROI from accrued source profit without waiting for each source to
+    ///         withdraw personal ROI. The caller supplies up to 20 related wallets and pays gas.
+    function claimRoiToRoi(address[] calldata sources) external nonReentrant whenNotPaused returns (uint256 amount) {
+        if (!members[msg.sender].registered || deactivated[msg.sender]) revert MemberDeactivated();
+        if (sources.length == 0) revert NothingToClaim();
+        if (sources.length > MAX_REFERRAL_CLAIM_SOURCES) revert InvalidAmount();
+        uint256 paidBefore = referralEarnings[msg.sender];
+        for (uint256 i; i < sources.length; ++i) {
+            address source = sources[i];
+            address sponsor = sponsorOf[source];
+            if (sponsor == address(0)) sponsor = members[source].referrer;
+            if (sponsor != msg.sender || qualifiedLevel(msg.sender) == 0) revert InvalidReferrer();
+            _settleReferralSource(source, _claimedProfit(source));
+        }
+        amount = referralEarnings[msg.sender] - paidBefore;
+        if (amount == 0) revert NothingToClaim();
+    }
+
+    /// @notice ROI-to-ROI currently available to `earner` from one related wallet.
+    function pendingRoiToRoi(address earner, address source) external view returns (uint256 reward) {
+        address sponsor = sponsorOf[source];
+        if (sponsor == address(0)) sponsor = members[source].referrer;
+        if (sponsor != earner || qualifiedLevel(earner) == 0) return 0;
+        uint256 stored = _referralProfitCheckpoints[source];
+        uint256 processed = stored == 0 ? _claimedProfit(source) : stored - 1;
+        uint256 accrued = _accruedProfit(source, block.timestamp);
+        if (accrued <= processed) return 0;
+        reward = (accrued - processed) * referralRateBps[0] / BPS;
+        if (rewardMode[earner] == RewardMode.ROI) {
+            uint256 cap = uint256(members[earner].personalBusiness) * 3;
+            uint256 paid = referralEarnings[earner];
+            if (paid >= cap) return 0;
+            if (reward > cap - paid) reward = cap - paid;
+        }
     }
 
     function _earned(Position storage position, uint256 at) private view returns (uint256) {
@@ -451,6 +498,20 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         uint256 a = from < termProfit ? from : termProfit;
         uint256 b = to < termProfit ? to : termProfit;
         return b - a;
+    }
+
+    function _accruedProfit(address account, uint256 at) private view returns (uint256 profit) {
+        Position[] storage positions = _positions[account];
+        for (uint256 i; i < positions.length; ++i) {
+            profit += _profitBetween(positions[i], 0, _earned(positions[i], at));
+        }
+    }
+
+    function _claimedProfit(address account) private view returns (uint256 profit) {
+        Position[] storage positions = _positions[account];
+        for (uint256 i; i < positions.length; ++i) {
+            profit += _profitBetween(positions[i], 0, positions[i].claimed);
+        }
     }
 
     function claimSalary() external nonReentrant whenNotPaused returns (uint256 amount) {
@@ -796,6 +857,18 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         }
     }
 
+    function _settleReferralSource(address source, uint256 baselineProfit) private {
+        uint256 stored = _referralProfitCheckpoints[source];
+        uint256 processed = stored == 0 ? baselineProfit : stored - 1;
+        uint256 accrued = _accruedProfit(source, block.timestamp);
+        if (accrued <= processed) {
+            if (stored == 0) _referralProfitCheckpoints[source] = processed + 1;
+            return;
+        }
+        _referralProfitCheckpoints[source] = accrued + 1;
+        _payReferralRoi(source, accrued - processed);
+    }
+
     function _payReferralRoi(address source, uint256 roi) private {
         if (roi == 0) return;
         address parent = members[source].referrer;
@@ -888,5 +961,5 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    uint256[31] private __gap;
+    uint256[30] private __gap;
 }

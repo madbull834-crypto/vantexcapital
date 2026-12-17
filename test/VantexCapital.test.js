@@ -162,7 +162,7 @@ describe("VantexCapital", function () {
     expect(await vantex.positionsOf(carol.address)).to.have.length(1);
     expect(await vantex.totalDeposited()).to.equal(usdt(300));
     await expect(vantex.connect(alice).invest(usdt(1), 0)).to.be.revertedWithCustomError(vantex, "InvalidReferrer");
-    await expect(vantex.connect(alice).claimRoi()).to.be.revertedWithCustomError(vantex, "MemberDeactivated");
+    await expect(vantex.connect(alice).claimRoi(ethers.MaxUint256)).to.be.revertedWithCustomError(vantex, "MemberDeactivated");
     await expect(vantex.importLegacyTree(alice.address, entries))
       .to.be.revertedWithCustomError(vantex, "LegacyImportAlreadyCompleted");
 
@@ -222,7 +222,7 @@ describe("VantexCapital", function () {
     await time.increase(14 * DAY); // Ten Monday-Friday earning days
     expect(await vantex.pendingRoi(owner.address)).to.equal(usdt(120));
     const before = await token.balanceOf(owner.address);
-    const claimTx = await vantex.claimRoi();
+    const claimTx = await vantex.claimRoi(ethers.MaxUint256);
     await expect(claimTx).to.emit(vantex, "RoiClaimed");
     expect(await token.balanceOf(owner.address)).to.be.closeTo(before + usdt(120), 1_000n);
     expect(await vantex.roiClaimCount(owner.address)).to.equal(1);
@@ -232,6 +232,24 @@ describe("VantexCapital", function () {
     expect(await vantex.roiClaimsOf(owner.address, 1, 10)).to.have.length(0);
     await time.increase(DAY);
     expect(await vantex.pendingRoi(owner.address)).to.be.closeTo(usdt(12), 1_000n); // still based on $1,000
+  });
+
+  it("allows an exact partial ROI claim and leaves the remainder available", async function () {
+    const { owner, token, vantex } = await fixture();
+    await setNextBlockOnWeekday(1);
+    await vantex.invest(usdt(1000), 2);
+    await time.increase(14 * DAY);
+    expect(await vantex.pendingRoi(owner.address)).to.equal(usdt(120));
+
+    await expect(vantex.claimRoi(usdt(4)))
+      .to.be.revertedWithCustomError(vantex, "BelowMinimumClaim").withArgs(usdt(5));
+    const before = await token.balanceOf(owner.address);
+    await expect(vantex.claimRoi(usdt(50))).to.emit(vantex, "RoiClaimed").withArgs(owner.address, usdt(50));
+    expect(await token.balanceOf(owner.address)).to.equal(before + usdt(50));
+    expect((await vantex.positionsOf(owner.address))[0].claimed).to.equal(usdt(50));
+    expect(await vantex.pendingRoi(owner.address)).to.be.closeTo(usdt(70), 1_000n);
+    await expect(vantex.claimRoi(usdt(100)))
+      .to.be.revertedWithCustomError(vantex, "InvalidAmount");
   });
 
   it("returns complete live ROI details for each position", async function () {
@@ -249,7 +267,7 @@ describe("VantexCapital", function () {
     expect(details.maximumPayout).to.equal(usdt(2000));
     expect(details.active).to.equal(true);
 
-    await vantex.claimRoi();
+    await vantex.claimRoi(ethers.MaxUint256);
     [details] = await vantex.roiDetailsOf(owner.address);
     expect(details.claimedPayout).to.be.closeTo(usdt(120), 1_000n);
     expect(details.claimablePayout).to.be.closeTo(0, 1_000n);
@@ -310,7 +328,7 @@ describe("VantexCapital", function () {
     expect(await vantex.pendingRoi(owner.address)).to.be.greaterThan(0);
     expect(await vantex.pendingRoi(owner.address)).to.be.lessThan(usdt(0.001));
     const before = await token.balanceOf(owner.address);
-    await vantex.claimRoi(); // compound claims do not wait for the $5 ROI minimum
+    await vantex.claimRoi(ethers.MaxUint256); // compound claims do not wait for the $5 ROI minimum
     expect(await token.balanceOf(owner.address)).to.be.greaterThan(before);
     expect((await vantex.positionsOf(owner.address))[0].principal).to.equal(usdt(1000));
   });
@@ -333,7 +351,7 @@ describe("VantexCapital", function () {
     await vantex.connect(alice).invest(usdt(60), 4); // $0.36 per earning day
     await time.increase(DAY);
     const before = await token.balanceOf(alice.address);
-    await expect(vantex.connect(alice).claimRoi()).to.emit(vantex, "RoiClaimed");
+    await expect(vantex.connect(alice).claimRoi(ethers.MaxUint256)).to.emit(vantex, "RoiClaimed");
     expect(await token.balanceOf(alice.address)).to.be.closeTo(before + usdt(0.36), 100n);
   });
 
@@ -486,7 +504,7 @@ describe("VantexCapital", function () {
     await vantex.connect(bob).invest(usdt(400), 1);
     await time.increase(14 * DAY);
     const before = await token.balanceOf(owner.address);
-    await expect(vantex.connect(alice).claimRoi()).to.emit(vantex, "ReferralPaid");
+    await expect(vantex.connect(alice).claimRoi(ethers.MaxUint256)).to.emit(vantex, "ReferralPaid");
     // Alice receives $72 total ($36 ROI + $36 capital); sponsor gets 10% of ROI = $3.60.
     expect(await token.balanceOf(owner.address)).to.be.closeTo(before + usdt(3.6), 100n);
     expect(await vantex.referralEarnings(owner.address)).to.be.closeTo(usdt(3.6), 100n);
@@ -501,12 +519,12 @@ describe("VantexCapital", function () {
     await vantex.connect(alice).invest(usdt(2500), 3);
     await vantex.connect(bob).invest(usdt(50), 0);
     await time.increase(2 * DAY);
-    await vantex.connect(alice).claimRoi();
+    await vantex.connect(alice).claimRoi(ethers.MaxUint256);
     expect(await vantex.referralEarnings(owner.address)).to.equal(usdt(3));
 
     await vantex.invest(usdt(1), 0); // another $3 capacity
     await time.increase(2 * DAY);
-    await vantex.connect(alice).claimRoi();
+    await vantex.connect(alice).claimRoi(ethers.MaxUint256);
     expect(await vantex.referralEarnings(owner.address)).to.equal(usdt(6));
   });
 
@@ -625,7 +643,7 @@ describe("VantexCapital", function () {
 
     const ownerBefore = await token.balanceOf(owner.address);
     const aliceBefore = await token.balanceOf(alice.address);
-    await vantex.connect(carol).claimRoi();
+    await vantex.connect(carol).claimRoi(ethers.MaxUint256);
 
     expect(await token.balanceOf(owner.address)).to.be.greaterThan(ownerBefore);
     expect(await token.balanceOf(alice.address)).to.equal(aliceBefore);
@@ -633,6 +651,34 @@ describe("VantexCapital", function () {
     expect(history).to.have.length(1);
     expect(history[0].source).to.equal(carol.address);
     expect(history[0].level).to.equal(1);
+  });
+
+  it("lets an upline claim accrued ROI-to-ROI before the source claims personal ROI", async function () {
+    const { owner, alice, bob, token, vantex } = await fixture();
+    await vantex.invest(usdt(100), 0); // $300 ROI-mode referral capacity
+    await vantex.connect(alice).register(owner.address, 0, 0);
+    await vantex.connect(bob).register(owner.address, 1, 0);
+    await setNextBlockOnWeekday(1);
+    await vantex.connect(alice).invest(usdt(100), 0);
+    await vantex.connect(bob).invest(usdt(100), 0); // unlocks Levels 1-3 for owner
+    await time.increase(10 * DAY); // eight earning days: $4 profit per source
+
+    expect((await vantex.positionsOf(alice.address))[0].claimed).to.equal(0);
+    const available = await vantex.pendingRoiToRoi(owner.address, alice.address);
+    expect(available).to.be.closeTo(usdt(0.4), 10n);
+
+    const ownerBefore = await token.balanceOf(owner.address);
+    await expect(vantex.claimRoiToRoi([alice.address])).to.emit(vantex, "ReferralPaid");
+    const received = (await token.balanceOf(owner.address)) - ownerBefore;
+    expect(received).to.be.closeTo(available, 10n);
+    expect((await vantex.positionsOf(alice.address))[0].claimed).to.equal(0);
+    expect(await vantex.referralPaymentCount(owner.address)).to.equal(1);
+
+    // Alice's later personal claim can only settle newly accrued profit, not pay the $0.40 twice.
+    const afterManualClaim = await token.balanceOf(owner.address);
+    await vantex.connect(alice).claimRoi(ethers.MaxUint256);
+    expect((await token.balanceOf(owner.address)) - afterManualClaim).to.be.lessThan(usdt(0.001));
+    await expect(vantex.claimRoiToRoi([alice.address])).to.be.revertedWithCustomError(vantex, "NothingToClaim");
   });
 
   it("defaults the sponsor to the placement parent and rejects sponsors outside the upline", async function () {
@@ -695,17 +741,17 @@ describe("VantexCapital", function () {
     await vantex.connect(alice).invest(usdt(600), 2);
     await vantex.connect(carol).invest(usdt(1000), 2);
     await time.increase(7 * DAY);
-    await expect(vantex.connect(carol).claimRoi()).not.to.emit(vantex, "ReferralPaid");
+    await expect(vantex.connect(carol).claimRoi(ethers.MaxUint256)).not.to.emit(vantex, "ReferralPaid");
 
     await vantex.connect(bob).invest(usdt(400), 1);
     await vantex.connect(dave).invest(usdt(50), 0);
     await time.increase(14 * DAY);
 
-    await vantex.connect(alice).claimRoi();
+    await vantex.connect(alice).claimRoi(ethers.MaxUint256);
     const ownerBefore = await token.balanceOf(owner.address);
     const aliceBefore = await token.balanceOf(alice.address);
     const carolBefore = await token.balanceOf(carol.address);
-    await expect(vantex.connect(carol).claimRoi()).to.emit(vantex, "ReferralPaid");
+    await expect(vantex.connect(carol).claimRoi(ethers.MaxUint256)).to.emit(vantex, "ReferralPaid");
     const paidAt = await time.latest();
     const claimed = (await token.balanceOf(carol.address)) - carolBefore;
     const profit = claimed / 2n;
@@ -743,9 +789,9 @@ describe("VantexCapital", function () {
     await setNextBlockOnWeekday(1); // Monday UTC
     await vantex.invest(usdt(50), 0); // package 1: $0.25 ROI + $0.25 capital per earning day
     await time.increase(7 * DAY); // five earning days = $2.50
-    await expect(vantex.claimRoi()).to.be.revertedWithCustomError(vantex, "BelowMinimumClaim").withArgs(usdt(5));
+    await expect(vantex.claimRoi(ethers.MaxUint256)).to.be.revertedWithCustomError(vantex, "BelowMinimumClaim").withArgs(usdt(5));
     await time.increase(7 * DAY); // ten earning days = $5
-    await expect(vantex.claimRoi()).to.emit(vantex, "RoiClaimed");
+    await expect(vantex.claimRoi(ethers.MaxUint256)).to.emit(vantex, "RoiClaimed");
   });
 
   it("returns compound principal only when the selected term ends", async function () {
@@ -757,7 +803,7 @@ describe("VantexCapital", function () {
     expect(await vantex.pendingRoi(owner.address)).to.be.closeTo(usdt(60), 100n);
 
     const before = await token.balanceOf(owner.address);
-    await expect(vantex.claimRoi()).to.emit(vantex, "RoiClaimed");
+    await expect(vantex.claimRoi(ethers.MaxUint256)).to.emit(vantex, "RoiClaimed");
     expect(await token.balanceOf(owner.address)).to.be.closeTo(before + usdt(60), 1_000n);
     expect(await vantex.pendingRoi(owner.address)).to.be.lessThan(usdt(0.01));
 

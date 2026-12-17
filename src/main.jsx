@@ -63,6 +63,8 @@ const VANTEX_ABI = [
   "function referralEarningsByLevel(address) view returns ((uint128 total,uint40 lastPaidAt,uint32 payments)[15])",
   "function referralPaymentCount(address) view returns (uint256)",
   "function referralPaymentsOf(address account,uint256 offset,uint256 limit) view returns ((uint128 amount,uint40 paidAt,uint8 level,address source)[])",
+  "function pendingRoiToRoi(address earner,address source) view returns (uint256)",
+  "function claimRoiToRoi(address[] sources)",
   "function roiClaimCount(address) view returns (uint256)",
   "function roiClaimsOf(address account,uint256 offset,uint256 limit) view returns ((uint128 amount,uint40 claimedAt)[])",
   "function rewardMode(address) view returns (uint8)",
@@ -76,7 +78,7 @@ const VANTEX_ABI = [
   "function positionsOf(address) view returns (tuple(uint128 principal,uint128 claimed,uint40 startedAt,uint40 endsAt,uint16 dailyRateBps,uint8 plan)[])",
   "function invest(uint256 amount,uint8 plan)",
   "function investWithPermit(uint256 amount,uint8 plan,uint256 deadline,uint8 v,bytes32 r,bytes32 s)",
-  "function claimRoi()",
+  "function claimRoi(uint256 amount)",
   "function claimSalary()",
   "function setRewardMode(uint8 mode)"
 ];
@@ -110,6 +112,7 @@ const friendlyError = (error) => {
   if (error?.code === "ACTION_REJECTED") return "Transaction cancelled in your wallet.";
   const revertName = error?.revert?.name;
   if (revertName === "BelowMinimumClaim") return "The minimum claim is $5. Wait until your rewards reach $5, or compound them instead.";
+  if (revertName === "NothingToClaim") return "There is no reward available to claim yet.";
   if (revertName === "InvalidSponsor") return "Your referrer couldn't be credited for this spot. Refresh and try again.";
   if (revertName === "InvalidReferrer") return "No valid sponsor placement was found. Refresh and try registration again.";
   if (revertName === "LegOccupied") return "That sponsor placement was just taken. Click register again to select another open placement.";
@@ -390,6 +393,29 @@ function App() {
       lastPaidAt: Number(entry.lastPaidAt),
       payments: Number(entry.payments)
     }));
+    // The claimant pays gas to settle accrued ROI-to-ROI from up to 20 direct sources at a time.
+    // Legacy members without sponsor records fall back to their two placement children.
+    let claimSources = [];
+    try {
+      if (await supportsSponsor(reader)) {
+        const directCount = Number(await reader.directReferralCount(account));
+        for (let offset = 0; offset < directCount && claimSources.length < 20; offset += 200) {
+          claimSources.push(...await reader.directReferralsOf(account, offset, Math.min(200, 20 - claimSources.length)));
+        }
+      }
+      if (!claimSources.length) {
+        const children = await Promise.all([reader.directLeg(account, 0), reader.directLeg(account, 1)]);
+        claimSources = children.filter(address => address !== ZERO);
+      }
+    } catch { claimSources = []; }
+    claimSources = [...new Map(claimSources.map(address => [address.toLowerCase(), address])).values()].slice(0, 20);
+    const pendingBySource = await mapInChunks(claimSources, 8, source => reader.pendingRoiToRoi(account, source).catch(() => 0n));
+    const [member, mode] = await Promise.all([reader.members(account), reader.rewardMode(account).catch(() => 0n)]);
+    const capacity = Number(mode) === 0 ? Number(ethers.formatUnits(member.personalBusiness, TOKEN_DECIMALS)) * 3 : Number.POSITIVE_INFINITY;
+    const pendingDirect = Math.min(
+      Math.max(0, capacity - total),
+      pendingBySource.reduce((sum, reward) => sum + Number(ethers.formatUnits(reward, TOKEN_DECIMALS)), 0)
+    );
     // Earnings the contract has no stored record for were paid before history tracking: recover them from events.
     const tracked = levels.reduce((sum, level) => sum + level.total, 0);
     let legacyError = false;
@@ -407,7 +433,7 @@ function App() {
         count += legacy.length;
       } catch { legacyError = true; }
     }
-    return { supported: true, total, levels, payments, count, truncated: count > ROI_HISTORY_LIMIT, legacyError, loadedAt: Date.now() };
+    return { supported: true, total, levels, payments, count, truncated: count > ROI_HISTORY_LIMIT, legacyError, pendingDirect, claimSources, loadedAt: Date.now() };
   };
 
   // Personal ROI activity comes from contract storage, with optional event logs for tx links.
@@ -774,11 +800,18 @@ function App() {
       } else if (kind === "setRewardMode") {
         tx = await contract.setRewardMode(arg);
       }
+      else if (kind === "claimRoi") {
+        tx = await contract.claimRoi(ethers.parseUnits(String(arg), TOKEN_DECIMALS));
+      }
+      else if (kind === "claimRoiToRoi") {
+        tx = await contract.claimRoiToRoi(arg);
+      }
       else tx = await contract[kind]();
       setNotice("Transaction submitted. Waiting for confirmation…");
       await tx.wait();
       setNotice({
         claimRoi: "Rewards claimed to your wallet.",
+        claimRoiToRoi: "ROI-to-ROI claimed to your wallet.",
         claimSalary: "Salary claimed to your wallet.",
         setRewardMode: arg === 1 ? "Auto Compound is on. Rewards will be reinvested." : "Rewards will now be paid to your wallet."
       }[kind] || "Transaction confirmed.");
