@@ -63,6 +63,8 @@ const VANTEX_ABI = [
   "function referralEarningsByLevel(address) view returns ((uint128 total,uint40 lastPaidAt,uint32 payments)[15])",
   "function referralPaymentCount(address) view returns (uint256)",
   "function referralPaymentsOf(address account,uint256 offset,uint256 limit) view returns ((uint128 amount,uint40 paidAt,uint8 level,address source)[])",
+  "function roiClaimCount(address) view returns (uint256)",
+  "function roiClaimsOf(address account,uint256 offset,uint256 limit) view returns ((uint128 amount,uint40 claimedAt)[])",
   "function rewardMode(address) view returns (uint8)",
   "function pendingRoi(address) view returns (uint256)",
   "function roiDetailsOf(address) view returns ((uint256 accruedPayout,uint256 claimedPayout,uint256 claimablePayout,uint256 profitAccrued,uint256 capitalReturned,uint256 maximumPayout,bool active)[])",
@@ -408,14 +410,15 @@ function App() {
     return { supported: true, total, levels, payments, count, truncated: count > ROI_HISTORY_LIMIT, legacyError, loadedAt: Date.now() };
   };
 
-  // Complete personal ROI activity is reconstructed from the contract's immutable event log.
+  // Personal ROI activity comes from contract storage, with optional event logs for tx links.
   const loadRoiHistory = async (account) => {
     if (!account || !isConfigured) return [];
-    const fallbackFromPositions = async () => {
+    const loadStoredActivity = async () => {
       const reader = readContract();
-      const [positions, details] = await Promise.all([
+      const [positions, details, claimCountRaw] = await Promise.all([
         reader.positionsOf(account),
-        reader.roiDetailsOf(account).catch(() => [])
+        reader.roiDetailsOf(account).catch(() => []),
+        reader.roiClaimCount(account).catch(() => null)
       ]);
       const rows = positions.map((position, positionId) => ({
         id: `position-${positionId}`,
@@ -433,10 +436,42 @@ function App() {
         available: details[positionId] ? Number(ethers.formatUnits(details[positionId].claimablePayout, TOKEN_DECIMALS)) : null,
         maximum: details[positionId] ? Number(ethers.formatUnits(details[positionId].maximumPayout, TOKEN_DECIMALS)) : null,
         active: details[positionId]?.active ?? (Date.now() / 1000 < Number(position.endsAt))
-      })).sort((a, b) => b.timestamp - a.timestamp || b.positionId - a.positionId);
-      return Object.assign(rows, { partial: true });
+      }));
+
+      // New implementations store claims directly, avoiding historical-log RPC restrictions.
+      // Older deployments still show positions and a truthful aggregate of already claimed funds.
+      let trackedClaimed = 0;
+      if (claimCountRaw !== null) {
+        const claimCount = Number(claimCountRaw);
+        const offsets = [];
+        for (let offset = 0; offset < claimCount; offset += 200) offsets.push(offset);
+        const pages = await mapInChunks(offsets, 4, offset => reader.roiClaimsOf(account, offset, 200));
+        pages.flat().forEach((claim, index) => {
+          const amount = Number(ethers.formatUnits(claim.amount, TOKEN_DECIMALS));
+          trackedClaimed += amount;
+          rows.push({
+            id: `stored-claim-${index}`,
+            type: "claimed",
+            amount,
+            timestamp: Number(claim.claimedAt),
+            transactionHash: null
+          });
+        });
+      }
+      const claimedTotal = positions.reduce((sum, position) => sum + Number(ethers.formatUnits(position.claimed, TOKEN_DECIMALS)), 0);
+      const untrackedClaimed = Math.max(0, claimedTotal - trackedClaimed);
+      if (untrackedClaimed > 0.000001) rows.push({
+        id: "claims-before-tracking",
+        type: "claimed",
+        amount: untrackedClaimed,
+        timestamp: null,
+        transactionHash: null,
+        summary: true
+      });
+      rows.sort((a, b) => (b.timestamp || Number.MAX_SAFE_INTEGER) - (a.timestamp || Number.MAX_SAFE_INTEGER) || b.id.localeCompare(a.id));
+      return Object.assign(rows, { partial: claimCountRaw === null || untrackedClaimed > 0.000001 });
     };
-    if (!ROI_EVENT_HISTORY_ENABLED) return fallbackFromPositions();
+    if (!ROI_EVENT_HISTORY_ENABLED) return loadStoredActivity();
     try {
       const logProvider = new ethers.JsonRpcProvider(LOG_RPC, CHAIN_ID, { staticNetwork: true });
       const iface = new ethers.Interface([
@@ -475,7 +510,7 @@ function App() {
       }).sort((a, b) => b.timestamp - a.timestamp || b.id.localeCompare(a.id));
       return Object.assign(rows, { partial: false });
     } catch {
-      return fallbackFromPositions();
+      return loadStoredActivity();
     }
   };
 

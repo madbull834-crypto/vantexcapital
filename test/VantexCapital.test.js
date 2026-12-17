@@ -222,8 +222,14 @@ describe("VantexCapital", function () {
     await time.increase(14 * DAY); // Ten Monday-Friday earning days
     expect(await vantex.pendingRoi(owner.address)).to.equal(usdt(120));
     const before = await token.balanceOf(owner.address);
-    await expect(vantex.claimRoi()).to.emit(vantex, "RoiClaimed");
+    const claimTx = await vantex.claimRoi();
+    await expect(claimTx).to.emit(vantex, "RoiClaimed");
     expect(await token.balanceOf(owner.address)).to.be.closeTo(before + usdt(120), 1_000n);
+    expect(await vantex.roiClaimCount(owner.address)).to.equal(1);
+    const firstClaim = (await vantex.roiClaimsOf(owner.address, 0, 10))[0];
+    expect(firstClaim.amount).to.be.closeTo(usdt(120), 1_000n);
+    expect(firstClaim.claimedAt).to.equal((await ethers.provider.getBlock(claimTx.blockNumber)).timestamp);
+    expect(await vantex.roiClaimsOf(owner.address, 1, 10)).to.have.length(0);
     await time.increase(DAY);
     expect(await vantex.pendingRoi(owner.address)).to.be.closeTo(usdt(12), 1_000n); // still based on $1,000
   });

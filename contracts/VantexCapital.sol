@@ -74,6 +74,12 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         address source;
     }
 
+    /// @notice One personal ROI/compound withdrawal made by a member.
+    struct RoiClaimPayment {
+        uint128 amount;
+        uint40 claimedAt;
+    }
+
     /// @notice Running ROI-on-ROI totals for a referral level.
     struct LevelEarnings {
         uint128 total;
@@ -176,6 +182,9 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     /// @dev Retained for UUPS storage compatibility with the first fresh-business implementation.
     mapping(address => SalaryCheckpoint) private _salaryCheckpoints;
+
+    /// @dev Personal claim history recorded from the upgrade that introduced it onwards.
+    mapping(address => RoiClaimPayment[]) private _roiClaims;
 
     error Paused();
     error InvalidAmount();
@@ -377,6 +386,19 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         for (uint256 i = offset; i < end; ++i) page[i - offset] = list[i];
     }
 
+    function roiClaimCount(address account) external view returns (uint256) {
+        return _roiClaims[account].length;
+    }
+
+    /// @notice A page of personal ROI/compound withdrawals, oldest first.
+    function roiClaimsOf(address account, uint256 offset, uint256 limit) external view returns (RoiClaimPayment[] memory page) {
+        RoiClaimPayment[] storage list = _roiClaims[account];
+        if (offset >= list.length) return new RoiClaimPayment[](0);
+        uint256 end = offset + limit > list.length ? list.length : offset + limit;
+        page = new RoiClaimPayment[](end - offset);
+        for (uint256 i = offset; i < end; ++i) page[i - offset] = list[i];
+    }
+
     function setRewardMode(RewardMode mode) external nonReentrant whenNotPaused {
         if (!members[msg.sender].registered || deactivated[msg.sender]) revert InvalidReferrer();
         rewardMode[msg.sender] = mode;
@@ -403,6 +425,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         if (!compoundClaim && amount < MIN_CLAIM_USD * unit) revert BelowMinimumClaim(MIN_CLAIM_USD * unit);
         _requireBalance(amount);
         paymentToken.safeTransfer(msg.sender, amount);
+        _roiClaims[msg.sender].push(RoiClaimPayment(uint128(amount), uint40(block.timestamp)));
         totalRewardsPaid += amount;
         emit RoiClaimed(msg.sender, amount);
         _payReferralRoi(msg.sender, profit);
@@ -865,5 +888,5 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     function _authorizeUpgrade(address) internal override onlyOwner {}
 
-    uint256[32] private __gap;
+    uint256[31] private __gap;
 }
