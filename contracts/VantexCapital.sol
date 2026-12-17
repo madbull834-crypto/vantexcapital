@@ -451,9 +451,8 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         uint256 paidBefore = referralEarnings[msg.sender];
         for (uint256 i; i < sources.length; ++i) {
             address source = sources[i];
-            address sponsor = sponsorOf[source];
-            if (sponsor == address(0)) sponsor = members[source].referrer;
-            if (sponsor != msg.sender || qualifiedLevel(msg.sender) == 0) revert InvalidReferrer();
+            uint8 level = _referralLevel(msg.sender, source);
+            if (level == 0 || qualifiedLevel(msg.sender) < level) revert InvalidReferrer();
             _settleReferralSource(source, _claimedProfit(source));
         }
         amount = referralEarnings[msg.sender] - paidBefore;
@@ -462,20 +461,32 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
 
     /// @notice ROI-to-ROI currently available to `earner` from one related wallet.
     function pendingRoiToRoi(address earner, address source) external view returns (uint256 reward) {
-        address sponsor = sponsorOf[source];
-        if (sponsor == address(0)) sponsor = members[source].referrer;
-        if (sponsor != earner || qualifiedLevel(earner) == 0) return 0;
+        uint8 level = _referralLevel(earner, source);
+        if (level == 0 || qualifiedLevel(earner) < level) return 0;
         uint256 stored = _referralProfitCheckpoints[source];
         uint256 processed = stored == 0 ? _claimedProfit(source) : stored - 1;
         uint256 accrued = _accruedProfit(source, block.timestamp);
         if (accrued <= processed) return 0;
-        reward = (accrued - processed) * referralRateBps[0] / BPS;
+        reward = (accrued - processed) * referralRateBps[level - 1] / BPS;
         if (rewardMode[earner] == RewardMode.ROI) {
             uint256 cap = uint256(members[earner].personalBusiness) * 3;
             uint256 paid = referralEarnings[earner];
             if (paid >= cap) return 0;
             if (reward > cap - paid) reward = cap - paid;
         }
+    }
+
+    function _referralLevel(address earner, address source) private view returns (uint8) {
+        address parent = members[source].referrer;
+        address sponsor = sponsorOf[source];
+        if (sponsor == address(0)) sponsor = parent;
+        if (sponsor == earner) return 1;
+        address upline = members[parent].referrer;
+        for (uint8 level = 2; level <= MAX_REFERRAL_LEVEL && upline != address(0); ++level) {
+            if (upline == earner && upline != sponsor) return level;
+            upline = members[upline].referrer;
+        }
+        return 0;
     }
 
     function _earned(Position storage position, uint256 at) private view returns (uint256) {

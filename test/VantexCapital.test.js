@@ -681,6 +681,29 @@ describe("VantexCapital", function () {
     await expect(vantex.claimRoiToRoi([alice.address])).to.be.revertedWithCustomError(vantex, "NothingToClaim");
   });
 
+  it("lets a qualified placement upline claim accrued ROI-to-ROI from Level 2", async function () {
+    const { owner, alice, bob, carol, token, vantex } = await fixture();
+    await vantex.invest(usdt(100), 0);
+    await vantex.connect(alice).register(owner.address, 0, 0);
+    await vantex.connect(bob).register(owner.address, 1, 0);
+    await vantex.connect(carol).register(alice.address, 0, 0);
+    await setNextBlockOnWeekday(1);
+    await vantex.connect(alice).invest(usdt(100), 0);
+    await vantex.connect(bob).invest(usdt(100), 0); // owner unlocks Levels 1-3
+    await vantex.connect(carol).invest(usdt(100), 0);
+    await time.increase(10 * DAY);
+
+    const available = await vantex.pendingRoiToRoi(owner.address, carol.address);
+    expect(available).to.be.closeTo(usdt(0.2), 10n); // 5% of Carol's $4 ROI profit
+    const before = await token.balanceOf(owner.address);
+    await expect(vantex.claimRoiToRoi([carol.address])).to.emit(vantex, "ReferralPaid");
+    expect((await token.balanceOf(owner.address)) - before).to.be.closeTo(available, 10n);
+    expect((await vantex.positionsOf(carol.address))[0].claimed).to.equal(0);
+    const [payment] = await vantex.referralPaymentsOf(owner.address, 0, 10);
+    expect(payment.level).to.equal(2);
+    expect(payment.source).to.equal(carol.address);
+  });
+
   it("defaults the sponsor to the placement parent and rejects sponsors outside the upline", async function () {
     const { owner, alice, bob, carol, vantex } = await fixture();
     const [, , , , dave] = await ethers.getSigners();

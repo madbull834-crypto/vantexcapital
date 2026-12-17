@@ -393,29 +393,37 @@ function App() {
       lastPaidAt: Number(entry.lastPaidAt),
       payments: Number(entry.payments)
     }));
-    // The claimant pays gas to settle accrued ROI-to-ROI from up to 20 direct sources at a time.
-    // Legacy members without sponsor records fall back to their two placement children.
-    let claimSources = [];
+    // Discover every eligible source through the unlocked placement depth. Personally sponsored
+    // spillover members remain Level 1 even when their placement depth is greater.
+    let sourceLevels = [];
     try {
-      if (await supportsSponsor(reader)) {
-        const directCount = Number(await reader.directReferralCount(account));
-        for (let offset = 0; offset < directCount && claimSources.length < 20; offset += 200) {
-          claimSources.push(...await reader.directReferralsOf(account, offset, Math.min(200, 20 - claimSources.length)));
-        }
+      const [teamData, qualification] = await Promise.all([loadTeam(account), reader.roiLevelQualification(account)]);
+      const unlocked = Number(qualification.level);
+      const directSet = new Set((teamData?.directs || []).map(member => member.address.toLowerCase()));
+      const unique = new Map();
+      for (const member of teamData?.directs || []) unique.set(member.address.toLowerCase(), { source: member.address, level: 1 });
+      for (const member of (teamData?.levels || []).flat()) {
+        const key = member.address.toLowerCase();
+        if (!unique.has(key)) unique.set(key, { source: member.address, level: directSet.has(key) ? 1 : member.level });
       }
-      if (!claimSources.length) {
-        const children = await Promise.all([reader.directLeg(account, 0), reader.directLeg(account, 1)]);
-        claimSources = children.filter(address => address !== ZERO);
-      }
-    } catch { claimSources = []; }
-    claimSources = [...new Map(claimSources.map(address => [address.toLowerCase(), address])).values()].slice(0, 20);
-    const pendingBySource = await mapInChunks(claimSources, 8, source => reader.pendingRoiToRoi(account, source).catch(() => 0n));
+      sourceLevels = [...unique.values()].filter(item => item.level <= unlocked);
+    } catch { sourceLevels = []; }
+    const rawPending = await mapInChunks(sourceLevels, 8, item => reader.pendingRoiToRoi(account, item.source).catch(() => 0n));
     const [member, mode] = await Promise.all([reader.members(account), reader.rewardMode(account).catch(() => 0n)]);
     const capacity = Number(mode) === 0 ? Number(ethers.formatUnits(member.personalBusiness, TOKEN_DECIMALS)) * 3 : Number.POSITIVE_INFINITY;
-    const pendingDirect = Math.min(
-      Math.max(0, capacity - total),
-      pendingBySource.reduce((sum, reward) => sum + Number(ethers.formatUnits(reward, TOKEN_DECIMALS)), 0)
-    );
+    let remainingCapacity = Math.max(0, capacity - total);
+    const pendingLevels = Array(15).fill(0);
+    const pendingSources = sourceLevels.map((item, index) => {
+      const raw = Number(ethers.formatUnits(rawPending[index], TOKEN_DECIMALS));
+      const available = Math.min(raw, remainingCapacity);
+      remainingCapacity -= available;
+      pendingLevels[item.level - 1] += available;
+      return { ...item, available };
+    }).filter(item => item.available > 0.0000001);
+    const pendingRoiToRoi = pendingSources.reduce((sum, item) => sum + item.available, 0);
+    const claimBatch = pendingSources.slice(0, 20);
+    const claimSources = claimBatch.map(item => item.source);
+    const claimBatchAmount = claimBatch.reduce((sum, item) => sum + item.available, 0);
     // Earnings the contract has no stored record for were paid before history tracking: recover them from events.
     const tracked = levels.reduce((sum, level) => sum + level.total, 0);
     let legacyError = false;
@@ -433,7 +441,7 @@ function App() {
         count += legacy.length;
       } catch { legacyError = true; }
     }
-    return { supported: true, total, levels, payments, count, truncated: count > ROI_HISTORY_LIMIT, legacyError, pendingDirect, claimSources, loadedAt: Date.now() };
+    return { supported: true, total, levels, payments, count, truncated: count > ROI_HISTORY_LIMIT, legacyError, pendingRoiToRoi, pendingLevels, claimSources, claimBatchAmount, pendingSourceCount: pendingSources.length, loadedAt: Date.now() };
   };
 
   // Personal ROI activity comes from contract storage, with optional event logs for tx links.
