@@ -457,6 +457,7 @@ contract VantexCapital is Initializable, OwnableUpgradeable, ReentrancyGuardUpgr
         }
         amount = referralEarnings[msg.sender] - paidBefore;
         if (amount == 0) revert NothingToClaim();
+        if (amount < MIN_CLAIM_USD * unit) revert BelowMinimumClaim(MIN_CLAIM_USD * unit);
     }
 
     /// @notice ROI-to-ROI currently available to `earner` from one related wallet.
